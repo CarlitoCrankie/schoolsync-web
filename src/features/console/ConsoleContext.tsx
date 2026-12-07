@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState } from "react";
-import { Building2, Fingerprint, LayoutGrid, ShieldCheck } from "lucide-react";
+import { Activity, Building2, Fingerprint, LayoutGrid, ShieldCheck } from "lucide-react";
 import { BiometricLoader } from "@/components/brand/Biometric";
 import { AppShell, type NavItem } from "@/components/app/AppShell";
 import { ToastProvider } from "@/components/app/ui";
@@ -52,6 +52,7 @@ export function ConsoleLayout({ children }: { children: React.ReactNode }) {
     { href: "/", label: "Overview", icon: LayoutGrid },
     { href: "/institutions", label: "Institutions", icon: Building2, badge: list.length },
     { href: "/devices", label: "Scanners & agents", icon: Fingerprint, badge: offline || undefined, badgeTone: "rose" },
+    { href: "/live", label: "Live sync", icon: Activity },
   ];
   const name = session.name || session.identifier.split("@")[0];
   const todayKey = dateKey(now);
