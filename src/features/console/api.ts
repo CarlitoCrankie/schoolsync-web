@@ -62,7 +62,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 export type Owner = { id: string; email: string; name: string | null; role: "super_admin" };
 
 export type ApiInstitution = {
-  id: string; slug: string; name: string; type: string; city: string | null; address: string | null; timezone: string;
+  id: string; slug: string; code: string; name: string; type: string; city: string | null; address: string | null; timezone: string;
   status: "active" | "disabled"; disabled_at: string | null; disabled_reason: string | null; created_at: string;
   contact_person: string | null; email: string | null; phone: string | null;
   sms_enabled: boolean; email_enabled: boolean;

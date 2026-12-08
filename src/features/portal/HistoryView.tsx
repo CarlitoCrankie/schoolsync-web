@@ -7,7 +7,7 @@ import { Button, EmptyState, Panel, PanelHeader, Segmented, StatusPill } from "@
 import { Bars } from "@/components/app/charts";
 import { usePortal } from "@/features/portal/PortalContext";
 import { AttendanceCalendar, DayRow, MiniStat, minutesIn } from "@/features/portal/widgets";
-import { historyFor, tally, type DayStatus } from "@/features/demo/data";
+import { tally, type DayStatus } from "@/features/demo/data";
 import { downloadCsv } from "@/lib/useQuery";
 import { addDays, fmtDate, fmtHours, fmtTime, fromKey } from "@/lib/format";
 
@@ -15,14 +15,14 @@ type Range = "week" | "month" | "term";
 const RANGE_DAYS: Record<Range, number> = { week: 7, month: 31, term: 84 };
 
 export function HistoryView({ mode }: { mode: "parent" | "staff" }) {
-  const { inst, person, now, todayKey } = usePortal();
+  const { inst, person, now, todayKey, history } = usePortal();
   const staff = mode === "staff";
   const [range, setRange] = useState<Range>("month");
   const [view, setView] = useState<"calendar" | "list">(staff ? "list" : "calendar");
   const [filter, setFilter] = useState<"all" | DayStatus>("all");
   const first = person.name.replace(/^(Mr\.|Mrs\.)\s/, "").split(" ")[0];
 
-  const all = useMemo(() => historyFor(inst, person, todayKey, RANGE_DAYS[range]), [inst, person, todayKey, range]);
+  const all = useMemo(() => history.slice(0, RANGE_DAYS[range]), [history, range]);
   const t = tally(all);
   const days = all.filter((r) => r.status !== "no_school" && r.status !== "not_yet");
   const shown = filter === "all" ? days : days.filter((r) => r.status === filter);
@@ -33,10 +33,10 @@ export function HistoryView({ mode }: { mode: "parent" | "staff" }) {
     const monday = addDays(todayKey, -((d.getDay() + 6) % 7));
     return Array.from({ length: 5 }, (_, i) => {
       const key = addDays(monday, i);
-      const rec = historyFor(inst, person, todayKey, 7).find((r) => r.date === key);
+      const rec = history.slice(0, 7).find((r) => r.date === key);
       return { label: fmtDate(key, { weekday: "short" }), value: rec ? Math.round((minutesIn(rec) / 60) * 10) / 10 : 0 };
     });
-  }, [inst, person, todayKey]);
+  }, [history, todayKey]);
 
   const perfect = t.days > 0 && t.absent === 0 && t.late === 0 && t.leftEarly === 0;
   const rangeLabel = staff ? { week: "Week", month: "Month", term: "3 months" } : { week: "Week", month: "Month", term: "Term" };

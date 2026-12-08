@@ -56,7 +56,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     const d = (data ?? {}) as { error?: string; index?: number; issues?: { path?: string; message?: string }[]; message?: string | string[] };
     const code = d.error ?? String(res.status);
     const detail = d.issues?.map((i) => `${i.path ? `${i.path}: ` : ""}${i.message}`).join("; ") ?? (Array.isArray(d.message) ? d.message.join("; ") : d.message);
-    if (res.status === 401 && code === "signed_out" && typeof window !== "undefined" && location.pathname.startsWith("/admin")) {
+    if (res.status === 401 && code === "signed_out" && typeof window !== "undefined" && /^\/(admin|parent|staff)(\/|$)/.test(location.pathname)) {
       location.href = "/login?reason=expired";
     }
     throw new ApiError(res.status, code, MESSAGES[code] ?? detail ?? `Something went wrong (${res.status}).`, d.index);
@@ -65,7 +65,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 }
 
 // ───────────── shapes ─────────────
-export type PublicInstitution = { slug: string; name: string; type: string; city: string | null; logo_url: string | null; primary_color: string | null; secondary_color: string | null; phone?: string | null; email?: string | null; status?: string };
+export type PublicInstitution = { slug: string; code?: string; name: string; type: string; city: string | null; logo_url: string | null; primary_color: string | null; secondary_color: string | null; phone?: string | null; email?: string | null; status?: string };
 
 export function toInstitution(i: PublicInstitution): Institution {
   const initials = i.name
@@ -90,6 +90,8 @@ export type Person = {
   id: string; person_type: "student" | "staff"; first_name: string; last_name: string; unique_code: string; grade_class: string | null; title: string | null;
   status: "active" | "inactive" | "removed"; source: "admin" | "import" | "scanner"; created_at: string; removed_at: string | null; keep_on_scanner: boolean;
   badge: string | null; guardians: Guardian[]; missing: ("class" | "parent_contact" | "role")[];
+  /** The parent's sign-in (students) or the staff member's own (staff), if one was made. */
+  sign_in: { status: "invited" | "active" | "disabled"; last_login_at: string | null; login: string; password_set_at: string | null } | null;
 };
 
 export type Counts = Record<DayStatus | "total", number>;

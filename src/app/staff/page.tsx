@@ -7,20 +7,20 @@ import { Panel, PanelHeader, StatusPill } from "@/components/app/ui";
 import { Bars, Ring } from "@/components/app/charts";
 import { usePortal } from "@/features/portal/PortalContext";
 import { DayRow, DayTimeline, MiniStat, minutesIn } from "@/features/portal/widgets";
-import { historyFor, recordFor, tally } from "@/features/demo/data";
+import { tally } from "@/features/demo/data";
 import { addDays, fmtDate, fmtHours, fmtTime, fromKey, nowMinutes, toMinutes } from "@/lib/format";
 
 export default function StaffHome() {
-  const { inst, person, rules, now, todayKey, dayKey, isWorkingDay } = usePortal();
+  const { person, rules, now, todayKey, dayKey, isWorkingDay, history, record } = usePortal();
   const first = person.name.replace(/^(Mr\.|Mrs\.)\s/, "").split(" ")[0];
-  const rec = recordFor(inst, person, dayKey, now);
+  const rec = record(dayKey);
   const liveMins = rec.in ? (rec.out ? toMinutes(rec.out) : isWorkingDay ? nowMinutes(now) : toMinutes(rec.in)) - toMinutes(rec.in) : 0;
-  const month = tally(historyFor(inst, person, todayKey, fromKey(todayKey).getDate()));
-  const recent = historyFor(inst, person, todayKey, 14).filter((r) => r.status !== "no_school" && r.date !== dayKey).slice(0, 5);
+  const month = tally(history.slice(0, fromKey(todayKey).getDate()));
+  const recent = history.slice(0, 14).filter((r) => r.status !== "no_school" && r.date !== dayKey).slice(0, 5);
   const monday = addDays(todayKey, -((fromKey(todayKey).getDay() + 6) % 7));
   const week = Array.from({ length: 5 }, (_, i) => {
     const key = addDays(monday, i);
-    const r = key <= todayKey ? recordFor(inst, person, key, now) : null;
+    const r = key <= todayKey ? record(key) : null;
     const mins = r ? (key === todayKey ? liveMins : minutesIn(r)) : 0;
     return { label: fmtDate(key, { weekday: "short" }), value: Math.round((mins / 60) * 10) / 10 };
   });
@@ -81,7 +81,7 @@ export default function StaffHome() {
       </Panel>
 
       <Panel>
-        <PanelHeader title={fmtDate(todayKey, { month: "long" }) + " so far"} sub={`${month.days} working days`} />
+        <PanelHeader title={fmtDate(todayKey, { month: "long" }) + " so far"} sub={`${month.days} working ${month.days === 1 ? "day" : "days"}`} />
         <div className="flex items-center gap-5 p-5">
           <Ring value={month.rate} size={84} stroke={8} />
           <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4">

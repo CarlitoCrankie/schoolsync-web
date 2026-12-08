@@ -11,7 +11,7 @@ import { Banner, InstitutionMark, PrimaryButton, StepTitle, inputClass } from ".
 import { saveRemembered } from "./remembered";
 import { ApiError, api, toInstitution, type PublicInstitution } from "@/features/school/api";
 
-type Invite = { name: string | null; email: string; institution: PublicInstitution; totp_secret: string; otpauth_url: string };
+type Invite = { name: string | null; email: string; role: "institution_admin" | "staff"; institution: PublicInstitution; totp_secret: string | null; otpauth_url: string | null };
 
 /**
  * The one-time link a new school admin receives: choose a password and add the authenticator app.
@@ -39,17 +39,18 @@ export function InviteFlow() {
     api<Invite>("/auth/invite/lookup", { method: "POST", body: { token: t } })
       .then(async (i) => {
         setInvite(i);
-        setQr(await QRCode.toDataURL(i.otpauth_url, { margin: 1, width: 220 }));
+        if (i.otpauth_url) setQr(await QRCode.toDataURL(i.otpauth_url, { margin: 1, width: 220 }));
         setState("ready");
       })
       .catch(() => setState("invalid"));
   }, []);
 
   const inst = invite ? toInstitution(invite.institution) : undefined;
+  const admin = invite?.role !== "staff";
   const checks = [
     { ok: pw.length >= 12, label: "At least 12 characters" },
     { ok: pw.length > 0 && pw === pw2, label: "Both passwords match" },
-    { ok: /^\d{6}$/.test(code.replace(/\s/g, "")), label: "6-digit code from the app" },
+    ...(admin ? [{ ok: /^\d{6}$/.test(code.replace(/\s/g, "")), label: "6-digit code from the app" }] : []),
   ];
 
   async function submit(e: React.FormEvent) {
@@ -58,9 +59,9 @@ export function InviteFlow() {
     setBusy(true);
     setErr("");
     try {
-      const r = await api<{ institution: string }>("/auth/invite/accept", { method: "POST", body: { token, password: pw, code: code.replace(/\s/g, "") } });
-      saveRemembered({ institutionId: r.institution, role: "admin" });
-      router.replace("/admin");
+      const r = await api<{ institution: string; role: "admin" | "staff" }>("/auth/invite/accept", { method: "POST", body: { token, password: pw, code: admin ? code.replace(/\s/g, "") : undefined } });
+      saveRemembered({ institutionId: r.institution, role: r.role });
+      router.replace(r.role === "staff" ? "/staff" : "/admin");
     } catch (ex) {
       setErr((ex as ApiError).message);
       if ((ex as ApiError).code === "invite_invalid") setState("invalid");
@@ -82,7 +83,7 @@ export function InviteFlow() {
             )}
             <div className="min-w-0">
               <p className="truncate font-display text-[14px] font-semibold text-heading">{inst?.name ?? "Diamond Attendance"}</p>
-              <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">Administrator set-up</p>
+              <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">{invite?.role === "staff" ? "Staff sign-in set-up" : "Administrator set-up"}</p>
             </div>
           </header>
 
@@ -98,7 +99,10 @@ export function InviteFlow() {
             )}
             {state === "ready" && invite && (
               <motion.form onSubmit={submit} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
-                <StepTitle title={`Welcome${invite.name ? `, ${invite.name.split(/\s+/)[0]}` : ""}`} body={`You're the administrator for ${invite.institution.name}. Two quick steps and you're in.`} />
+                <StepTitle
+                  title={`Welcome${invite.name ? `, ${invite.name.split(/\s+/)[0]}` : ""}`}
+                  body={admin ? `You're the administrator for ${invite.institution.name}. Two quick steps and you're in.` : `Choose a password to see your attendance at ${invite.institution.name}.`}
+                />
 
                 <section className="space-y-3">
                   <p className="flex items-center gap-2 text-[13px] font-semibold text-heading">
@@ -111,6 +115,7 @@ export function InviteFlow() {
                   <input type="password" autoComplete="new-password" className={inputClass} value={pw2} onChange={(e) => setPw2(e.target.value)} placeholder="Same password again" />
                 </section>
 
+                {admin && invite.totp_secret && (
                 <section className="space-y-3">
                   <p className="flex items-center gap-2 text-[13px] font-semibold text-heading">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-subtle text-[11px]">2</span> Add your phone&apos;s authenticator app
@@ -144,6 +149,7 @@ export function InviteFlow() {
                     aria-label="6-digit code from the app"
                   />
                 </section>
+                )}
 
                 <ul className="space-y-1.5">
                   {checks.map((c) => (

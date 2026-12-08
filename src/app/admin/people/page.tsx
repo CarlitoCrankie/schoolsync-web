@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Fingerprint, Pencil, Plus, RotateCcw, Search, Trash2, UserMinus, Users } from "lucide-react";
+import { AlertTriangle, Check, Copy, Fingerprint, KeyRound, Mail, MessageSquareText, Pencil, Plus, Power, Printer, RotateCcw, Search, Trash2, UserMinus, Users } from "lucide-react";
 import { Button, EmptyState, Field, Modal, PageHeader, Panel, PanelHeader, Pill, Segmented, fieldClass, useToast } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
 import { ApiError, ago, api, fullName, type Person, type ScannerSync } from "@/features/school/api";
@@ -23,6 +23,7 @@ export default function PeoplePage() {
   const [group, setGroup] = useState("all");
   const [editing, setEditing] = useState<Person | null>(null);
   const [removing, setRemoving] = useState<Person | null>(null);
+  const [signIn, setSignIn] = useState<Person | null>(null);
   const filter = useQueryParam("filter");
   useEffect(() => {
     if (filter === "needs") setTab("needs");
@@ -206,6 +207,14 @@ export default function PeoplePage() {
                           <Button size="sm" variant={p.missing.length ? "primary" : "secondary"} icon={Pencil} onClick={() => setEditing(p)}>
                             {p.missing.length ? "Complete" : "Edit"}
                           </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={KeyRound}
+                            onClick={() => setSignIn(p)}
+                            aria-label={p.person_type === "student" ? "Parent sign-in" : "Staff sign-in"}
+                            className={p.sign_in?.status === "active" ? "text-emerald-600" : undefined}
+                          />
                           <Button size="sm" variant="ghost" icon={UserMinus} onClick={() => setRemoving(p)} aria-label="Remove" />
                         </span>
                       )}
@@ -219,6 +228,12 @@ export default function PeoplePage() {
       </Panel>
 
       {editing && <EditPerson person={editing} groups={groups} onClose={() => setEditing(null)} onSaved={(m) => { setEditing(null); void after(m); }} />}
+      {signIn &&
+        (signIn.person_type === "student" ? (
+          <ParentSignIn person={signIn} onClose={() => setSignIn(null)} onChanged={() => void load()} />
+        ) : (
+          <StaffSignIn person={signIn} onClose={() => setSignIn(null)} onChanged={() => void load()} />
+        ))}
       {removing && (
         <RemovePerson
           person={removing}
@@ -395,6 +410,211 @@ function RemovePerson({ person, onClose, onDone }: { person: Person; onClose: ()
           </label>
         )}
         {err && <p className="text-xs text-rose-600">{err}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+/* ───────────── parent sign-in (one per child, made by the school) ───────────── */
+
+function printSlip(school: string, child: string, login: string, password: string) {
+  const w = window.open("", "_blank", "width=480,height=640");
+  if (!w) return;
+  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Parent sign-in</title><style>
+    body{font-family:system-ui,sans-serif;margin:32px;color:#0b1b3f}h1{font-size:18px;margin:0 0 4px}p{margin:4px 0;font-size:14px}
+    .box{border:2px dashed #94a3b8;border-radius:12px;padding:18px;margin-top:16px}.k{font:700 20px ui-monospace,monospace;letter-spacing:.06em}
+    ol{font-size:13px;padding-left:18px}</style></head><body>
+    <h1>${esc(school)}</h1><p>Parent sign-in for <b>${esc(child)}</b></p>
+    <div class="box"><p>Child's ID</p><p class="k">${esc(login)}</p><p style="margin-top:12px">Password</p><p class="k">${esc(password)}</p></div>
+    <ol><li>Go to <b>diamondattendance.com</b> and tap Sign in.</li><li>Choose School, then ${esc(school)}, then Parent / Guardian.</li>
+    <li>Type the ID and password above.</li></ol>
+    <p style="font-size:12px;color:#64748b">Keep this slip private. If you lose it, ask the school for a new password.</p>
+    <script>window.onload=()=>window.print()</script></body></html>`);
+  w.document.close();
+}
+
+function ParentSignIn({ person, onClose, onChanged }: { person: Person; onClose: () => void; onChanged: () => void }) {
+  const { inst, now } = useAdmin();
+  const [shown, setShown] = useState<{ login: string; password: string } | null>(null);
+  const [sent, setSent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState(false);
+  const g = person.guardians[0];
+  const s = person.sign_in;
+
+  async function make(deliver: "show" | "sms" | "email") {
+    setBusy(true);
+    setErr("");
+    setSent("");
+    try {
+      const r = await api<{ login: string; password?: string; sent_to?: string }>(`/school/people/${person.id}/parent-login`, { method: "POST", body: { deliver } });
+      if (r.password) setShown({ login: r.login, password: r.password });
+      else setSent(`Sent to ${r.sent_to}. It arrives once messages are switched on for your school.`);
+      onChanged();
+    } catch (e) {
+      const c = (e as ApiError).code;
+      setErr(c === "sms_off" ? "SMS isn't switched on for your school yet." : c === "email_off" ? "Email isn't switched on for your school." : c === "no_parent_phone" ? "Add the parent's phone number first." : c === "no_parent_email" ? "Add the parent's email first." : (e as Error).message);
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Modal open onClose={onClose} title={`Parent sign-in for ${fullName(person)}`} icon={KeyRound}>
+      <div className="space-y-4 text-sm">
+        <p className="text-body">
+          Parents sign in with the child&apos;s ID <span className="font-mono font-semibold text-heading">{person.unique_code}</span> and a password the system makes. They can&apos;t change it; you can reset it here any time.
+        </p>
+        <p className="text-xs text-muted">
+          {!s ? "No parent sign-in yet." : s.status === "disabled" ? "Sign-in is turned off." : s.last_login_at ? `Parent last signed in ${ago(s.last_login_at, now.getTime())}.` : `Password made ${ago(s.password_set_at, now.getTime())}; not used yet.`}
+        </p>
+
+        {shown ? (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+            <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">Shown once. Print the slip or read it to the parent.</p>
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+              <dt className="text-muted">ID</dt>
+              <dd className="font-mono font-bold text-heading">{shown.login}</dd>
+              <dt className="text-muted">Password</dt>
+              <dd className="font-mono text-lg font-bold tracking-wider text-heading">{shown.password}</dd>
+            </dl>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" icon={Printer} onClick={() => printSlip(inst.name, fullName(person), shown.login, shown.password)}>
+                Print slip
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={copied ? Check : Copy}
+                onClick={() => {
+                  navigator.clipboard?.writeText(`${inst.name}: parent sign-in for ${person.first_name}. ID: ${shown.login} Password: ${shown.password} (diamondattendance.com)`);
+                  setCopied(true);
+                }}
+              >
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <Button icon={KeyRound} disabled={busy} onClick={() => make("show")}>
+              {s ? "Reset and show a new password" : "Make a password and show it"}
+            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" icon={MessageSquareText} disabled={busy || !g?.phone} onClick={() => make("sms")}>
+                {s ? "Reset and" : "Make and"} text it{g?.phone ? ` to ${g.phone}` : ""}
+              </Button>
+              <Button size="sm" variant="secondary" icon={Mail} disabled={busy || !g?.email} onClick={() => make("email")}>
+                {s ? "Reset and" : "Make and"} email it
+              </Button>
+            </div>
+            {s && <p className="text-xs text-muted">Resetting signs the parent out and the old password stops working.</p>}
+          </div>
+        )}
+        {sent && <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">{sent}</p>}
+        {err && <p className="text-xs text-rose-600">{err}</p>}
+        {s && s.status !== "disabled" && (
+          <button
+            type="button"
+            className="flex items-center gap-1 text-xs text-muted underline"
+            onClick={async () => {
+              await api(`/school/people/${person.id}/parent-login/disable`, { method: "POST", body: {} }).catch(() => undefined);
+              onChanged();
+              onClose();
+            }}
+          >
+            <Power className="h-3 w-3" /> Turn off this parent sign-in
+          </button>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/* ───────────── staff sign-in (invite link; they choose their own password) ───────────── */
+
+function StaffSignIn({ person, onClose, onChanged }: { person: Person; onClose: () => void; onChanged: () => void }) {
+  const { now } = useAdmin();
+  const [email, setEmail] = useState(person.sign_in?.login.includes("@") ? person.sign_in.login : "");
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState(false);
+  const s = person.sign_in;
+  const wa = `https://wa.me/?text=${encodeURIComponent(`Your Diamond Attendance staff sign-in is ready. Open this link to choose your password (it works once, for 7 days): ${link}`)}`;
+
+  return (
+    <Modal open onClose={onClose} title={`Staff sign-in for ${fullName(person)}`} icon={KeyRound}>
+      <div className="space-y-4 text-sm">
+        <p className="text-body">
+          Staff choose their own password from a one-time link, then sign in with their ID <span className="font-mono font-semibold text-heading">{person.unique_code}</span> or this email. They see only their own attendance.
+        </p>
+        <p className="text-xs text-muted">
+          {!s ? "Not invited yet." : s.status === "active" ? `Signed up; ${s.last_login_at ? `last signed in ${ago(s.last_login_at, now.getTime())}` : "not signed in since"}.` : s.status === "invited" ? "Invited; hasn't opened the link yet." : "Sign-in is turned off."}
+        </p>
+        {link ? (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+            <p className="break-all font-mono text-[11.5px] text-heading">{link}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={copied ? Check : Copy}
+                onClick={() => {
+                  navigator.clipboard?.writeText(link);
+                  setCopied(true);
+                }}
+              >
+                {copied ? "Copied" : "Copy link"}
+              </Button>
+              <a href={wa} target="_blank" rel="noreferrer">
+                <Button size="sm" variant="secondary">
+                  Send on WhatsApp
+                </Button>
+              </a>
+            </div>
+            <p className="mt-2 text-xs text-amber-800 dark:text-amber-200/80">Works once, for 7 days. Send it only to {person.first_name}.</p>
+          </div>
+        ) : (
+          <div className="flex gap-2">
+            <input className={fieldClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Their email" />
+            <Button
+              icon={Mail}
+              disabled={busy || !/\S+@\S+\.\S+/.test(email)}
+              onClick={async () => {
+                setBusy(true);
+                setErr("");
+                try {
+                  const r = await api<{ invite_url: string }>(`/school/people/${person.id}/staff-login`, { method: "POST", body: { email: email.trim() } });
+                  setLink(r.invite_url);
+                  onChanged();
+                } catch (e) {
+                  const c = (e as ApiError).code;
+                  setErr(c === "email_in_use" ? "Another staff member already signs in with that email." : (e as Error).message);
+                }
+                setBusy(false);
+              }}
+            >
+              {s ? "New link" : "Invite"}
+            </Button>
+          </div>
+        )}
+        {s && !link && <p className="text-xs text-muted">A new link replaces their current password; they choose a new one.</p>}
+        {err && <p className="text-xs text-rose-600">{err}</p>}
+        {s && s.status !== "disabled" && (
+          <button
+            type="button"
+            className="flex items-center gap-1 text-xs text-muted underline"
+            onClick={async () => {
+              await api(`/school/people/${person.id}/staff-login/disable`, { method: "POST", body: {} }).catch(() => undefined);
+              onChanged();
+              onClose();
+            }}
+          >
+            <Power className="h-3 w-3" /> Turn off their sign-in
+          </button>
+        )}
       </div>
     </Modal>
   );

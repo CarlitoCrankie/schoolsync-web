@@ -7,16 +7,16 @@ import { Avatar, Panel, PanelHeader, StatusPill } from "@/components/app/ui";
 import { Ring } from "@/components/app/charts";
 import { usePortal } from "@/features/portal/PortalContext";
 import { DayRow, DayTimeline, MiniStat } from "@/features/portal/widgets";
-import { historyFor, recordFor, tally } from "@/features/demo/data";
+import { tally } from "@/features/demo/data";
 import { fmtDate, fmtTime, toMinutes, nowMinutes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export default function ParentHome() {
-  const { inst, person, rules, now, todayKey, dayKey, isWorkingDay } = usePortal();
+  const { inst, person, rules, now, todayKey, dayKey, isWorkingDay, history, record } = usePortal();
   const first = person.name.split(" ")[0];
-  const rec = recordFor(inst, person, dayKey, now);
-  const recent = historyFor(inst, person, todayKey, 21).filter((r) => r.status !== "no_school" && r.date !== dayKey).slice(0, 5);
-  const term = tally(historyFor(inst, person, todayKey, 84));
+  const rec = record(dayKey);
+  const recent = history.slice(0, 21).filter((r) => r.status !== "no_school" && r.date !== dayKey).slice(0, 5);
+  const term = tally(history);
   const beforeLate = isWorkingDay && nowMinutes(now) < toMinutes(rules.late);
 
   const hero = (() => {
@@ -55,7 +55,7 @@ export default function ParentHome() {
         <div className="min-w-0 flex-1">
           <p className="truncate font-display text-lg font-bold text-heading">{person.name}</p>
           <p className="font-mono text-xs text-muted">
-            {person.group} · {person.code}
+            {[person.group, person.code].filter(Boolean).join(" · ")}
           </p>
         </div>
         <span className="rounded-full bg-subtle px-2.5 py-1 font-mono text-[11px] text-body">{fmtDate(todayKey, { weekday: "short", day: "numeric", month: "short" })}</span>
@@ -87,16 +87,16 @@ export default function ParentHome() {
             </a>
           )}
         </div>
-        {person.guardian?.phone && (
+        {(person.guardian?.phone || person.guardian?.email) && (
           <p className="border-t border-line bg-card-muted px-5 py-2.5 text-xs text-muted">
-            SMS alerts go to <span className="font-mono text-body">{person.guardian.phone}</span>
+            Alerts go to <span className="font-mono text-body">{[person.guardian?.phone, person.guardian?.email].filter(Boolean).join(" · ")}</span>
           </p>
         )}
       </Panel>
 
       {/* Term */}
       <Panel>
-        <PanelHeader title="Last 12 weeks" sub={`${term.days} school days`} />
+        <PanelHeader title="Last 12 weeks" sub={`${term.days} school ${term.days === 1 ? "day" : "days"}`} />
         <div className="flex items-center gap-5 p-5">
           <Ring value={term.rate} size={88} stroke={8} />
           <div className="grid flex-1 grid-cols-3 gap-2">

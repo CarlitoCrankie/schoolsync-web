@@ -79,9 +79,9 @@ export const roles: Record<Role, RoleConfig> = {
     key: "parent",
     title: "Parent / Guardian",
     blurb: "See your child's attendance and arrival times.",
-    idLabel: "Student ID",
-    idPlaceholder: "e.g. PIS-2024-0891",
-    idHelp: "Your child's student ID, from the school.",
+    idLabel: "Your child's ID",
+    idPlaceholder: "e.g. K7M2Q-15",
+    idHelp: "On the sign-in slip from the school: the school's code and a number.",
     submit: "Sign in to parent portal",
   },
   staff: {
@@ -89,7 +89,7 @@ export const roles: Record<Role, RoleConfig> = {
     title: "Staff",
     blurb: "See your own attendance and hours.",
     idLabel: "Staff ID or email",
-    idPlaceholder: "e.g. STF-042 or name@school.edu.gh",
+    idPlaceholder: "e.g. K7M2Q-3 or name@school.edu.gh",
     submit: "Sign in as staff",
   },
   admin: {

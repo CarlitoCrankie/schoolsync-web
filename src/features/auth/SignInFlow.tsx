@@ -39,8 +39,8 @@ type Step = "type" | "institution" | "role" | "credentials" | "set-password" | "
 const order: Step[] = ["type", "institution", "role", "credentials", "set-password", "forgot", "done"];
 const numbered: Partial<Record<Step, number>> = { type: 1, institution: 2, role: 3, credentials: 4 };
 
-/** Roles whose sign-in is live. Parents and staff come in the next release. */
-const LIVE_ROLES: Role[] = ["admin"];
+/** Roles whose sign-in is live. */
+const LIVE_ROLES: Role[] = ["admin", "parent", "staff"];
 
 type SignInError =
   | { error: "invalid" }
@@ -401,6 +401,18 @@ function CredentialsStep({
     setLoading(true);
     setError(undefined);
     try {
+      if (role === "parent") {
+        await api("/auth/parent/login", { method: "POST", body: { child_id: identifier.trim(), password } });
+        setLoading(false);
+        onSuccess("Parent", identifier.trim(), false, remember);
+        return;
+      }
+      if (role === "staff") {
+        await api("/auth/staff/login", { method: "POST", body: { institution: inst.id, identifier: identifier.trim(), password } });
+        setLoading(false);
+        onSuccess(identifier.trim(), identifier.trim(), false, remember);
+        return;
+      }
       const r = await api<{ user: { name: string | null; email: string } }>("/auth/school/login", {
         method: "POST",
         body: { institution: inst.id, email: identifier.trim(), password, code: needCode ? code.trim() : undefined },
@@ -445,7 +457,7 @@ function CredentialsStep({
       <AnimatePresence>
         {error?.error === "invalid" && (
           <Banner key="invalid" tone="rose" icon={ShieldX}>
-            <strong>That email or password isn&apos;t right.</strong> After 5 wrong tries, sign-in is paused for 15 minutes.
+            <strong>{role === "parent" ? "That ID or password isn\u2019t right." : role === "staff" ? "That ID, email or password isn\u2019t right." : "That email or password isn\u2019t right."}</strong> After 5 wrong tries, sign-in is paused for 15 minutes.
           </Banner>
         )}
         {error?.error === "bad_code" && (
@@ -553,7 +565,7 @@ function CredentialsStep({
 
       {role === "parent" && (
         <p className="mt-5 rounded-xl bg-card-muted px-3.5 py-3 text-center text-[12px] text-muted">
-          Signing in for another child? Use that child&apos;s student ID. Each child has their own sign-in.
+          More than one child? Sign in with one, then tap &ldquo;Add another child&rdquo; to see them all in one place, even at different schools.
         </p>
       )}
     </>
@@ -628,7 +640,7 @@ function ForgotStep({ inst, role, onBack }: { inst: Institution; role: Role; onB
     role === "parent"
       ? `Your password is managed by ${inst.name}. Please contact the school to have it reset.`
       : role === "staff"
-        ? "Please contact your administrator to reset your password."
+        ? "Ask your school's administrator to send you a new sign-in link."
         : "Diamond Attendance can send you a new sign-in link. Contact us and we'll reset it.";
 
   return (

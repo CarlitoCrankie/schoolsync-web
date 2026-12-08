@@ -108,7 +108,7 @@ export default function InstitutionsPage() {
                         <p className="truncate font-display text-base font-bold text-heading">{i.name}</p>
                         <p className="text-xs text-muted">
                           {typeLabel(i.type)}
-                          {i.city ? ` · ${i.city}` : ""}
+                          {i.city ? ` · ${i.city}` : ""} · <span className="font-mono">{i.code}</span>
                         </p>
                       </div>
                       {i.status === "active" ? <Pill tone="emerald">Active</Pill> : <Pill tone="slate">Disabled</Pill>}
@@ -173,7 +173,7 @@ function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; s
           <div>
             <p className="text-xs text-muted">
               {typeLabel(inst.type)}
-              {inst.city ? ` · ${inst.city}` : ""} · <span className="font-mono">{inst.slug}</span>
+              {inst.city ? ` · ${inst.city}` : ""} · school code <span className="font-mono font-semibold text-heading">{inst.code}</span>
             </p>
             {inst.status === "active" ? <Pill tone="emerald">Active</Pill> : <Pill tone="slate">Disabled</Pill>}
           </div>
