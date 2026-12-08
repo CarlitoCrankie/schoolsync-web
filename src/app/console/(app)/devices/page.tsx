@@ -1,129 +1,113 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
 import { motion } from "motion/react";
-import { Cpu, Fingerprint, Search, Wifi, WifiOff } from "lucide-react";
-import { EmptyState, PageHeader, Panel, PanelHeader, Pill, Segmented, StatCard, fieldClass } from "@/components/app/ui";
-import { InstitutionMark } from "@/features/auth/ui";
+import { Cpu, MapPin, Search, Wifi, WifiOff } from "lucide-react";
+import { EmptyState, PageHeader, Panel, Pill, Segmented, StatCard, fieldClass } from "@/components/app/ui";
 import { useConsole } from "@/features/console/ConsoleContext";
-import { instStats } from "@/features/console/stats";
-import { useQueryParam } from "@/lib/useQuery";
+import { HEALTH, ago } from "@/features/console/api";
 import { cn } from "@/lib/utils";
 
+/** Every school PC (DiamondAttendance agent + ZKTime) across the network, from the API. */
 export default function ConsoleDevices() {
-  const { institutions, now } = useConsole();
-  const initial = useQueryParam("status");
-  const [status, setStatus] = useState<"all" | "online" | "offline">("all");
+  const { sites, institutions, now } = useConsole();
+  const [filter, setFilter] = useState<"all" | "problems">("all");
   const [instId, setInstId] = useState("all");
   const [q, setQ] = useState("");
-  useEffect(() => {
-    if (initial === "offline" || initial === "online") setStatus(initial);
-  }, [initial]);
 
-  const stats = useMemo(() => institutions.filter((i) => i.active).map((i) => instStats(i, now)), [institutions, now]);
-  const all = stats.flatMap((s) => s.devices.map((d) => ({ ...d, inst: s.inst })));
-  const shown = all.filter((d) => (status === "all" || d.status === status) && (instId === "all" || d.inst.id === instId) && `${d.name} ${d.serial} ${d.inst.name} ${d.location}`.toLowerCase().includes(q.toLowerCase()));
-  const offline = all.filter((d) => d.status !== "online").length;
+  const all = (sites ?? []).filter((s) => s.institution_status === "active");
+  const problems = all.filter((s) => s.health !== "online");
+  const shown = all.filter(
+    (s) => (filter === "all" || s.health !== "online") && (instId === "all" || s.institution_id === instId) && `${s.label} ${s.location ?? ""} ${s.institution} ${s.host ?? ""}`.toLowerCase().includes(q.toLowerCase()),
+  );
 
   return (
     <div>
-      <PageHeader eyebrow="Infrastructure" title="Scanners & agents" sub="Every ZKTeco terminal and on-site sync agent across the network." />
+      <PageHeader eyebrow="Infrastructure" title="School PCs" sub="Each PC runs ZKTime and the DiamondAttendance agent, which sends its scans up. Disabled institutions are left out." />
 
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard index={0} label="Scanners" value={all.length} icon={Fingerprint} tone="brand" />
-        <StatCard index={1} label="Online" value={all.length - offline} icon={Wifi} tone="emerald" />
-        <StatCard index={2} label="Offline" value={offline} icon={WifiOff} tone={offline ? "rose" : "slate"} valueClass={offline ? "text-rose-600 dark:text-rose-400" : undefined} />
-        <StatCard index={3} label="Sync agents" value={`${stats.length}/${stats.length}`} icon={Cpu} tone="sky" sub="All reporting" />
+        <StatCard index={0} label="School PCs" value={all.length} icon={Cpu} tone="brand" />
+        <StatCard index={1} label="Online" value={all.filter((s) => s.health === "online").length} icon={Wifi} tone="emerald" />
+        <StatCard index={2} label="Need attention" value={problems.length} icon={WifiOff} tone={problems.length ? "rose" : "slate"} valueClass={problems.length ? "text-rose-600 dark:text-rose-400" : undefined} />
+        <StatCard index={3} label="Scans today" value={all.reduce((a, s) => a + s.scans_today, 0).toLocaleString()} icon={Cpu} tone="sky" />
       </div>
-
-      <Panel className="mb-6">
-        <PanelHeader title="Sync agents" sub="One per site. Pulls scans from the terminals and sends them up." />
-        <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
-          {stats.map((s, i) => (
-            <motion.div key={s.inst.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }} className="flex items-center gap-3 rounded-xl border border-line bg-card-muted p-3">
-              <InstitutionMark inst={s.inst} size={34} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-heading">{s.inst.name}</p>
-                <p className="font-mono text-[11px] text-muted">
-                  v{s.agent.version} · heartbeat {s.agent.lastBeatSecs}s ago
-                </p>
-              </div>
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-              </span>
-            </motion.div>
-          ))}
-        </div>
-      </Panel>
 
       <Panel>
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-4">
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, serial, location…" className={cn(fieldClass, "py-2 pl-9")} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, place, computer…" className={cn(fieldClass, "py-2 pl-9")} />
           </div>
           <select value={instId} onChange={(e) => setInstId(e.target.value)} className={cn(fieldClass, "w-auto py-2")}>
             <option value="all">All institutions</option>
-            {stats.map((s) => (
-              <option key={s.inst.id} value={s.inst.id}>
-                {s.inst.name}
-              </option>
-            ))}
+            {(institutions ?? [])
+              .filter((i) => i.status === "active")
+              .map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
           </select>
           <Segmented
-            layoutId="dev-status"
-            value={status}
-            onChange={setStatus}
+            layoutId="pc-filter"
+            value={filter}
+            onChange={setFilter}
             options={[
               { value: "all", label: "All" },
-              { value: "online", label: "Online" },
-              { value: "offline", label: `Offline${offline ? ` (${offline})` : ""}` },
+              { value: "problems", label: `Need attention${problems.length ? ` (${problems.length})` : ""}` },
             ]}
           />
         </div>
-        {shown.length === 0 ? (
-          <EmptyState icon={Fingerprint} title="No scanners match" body="Try clearing a filter." />
+        {!sites ? (
+          <EmptyState icon={Cpu} title="Loading…" />
+        ) : shown.length === 0 ? (
+          <EmptyState icon={Cpu} title={all.length ? "No PCs match" : "No school PCs yet"} body={all.length ? "Try clearing a filter." : "Add one from an institution's Manage window."} />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-sm">
+            <table className="w-full min-w-[820px] text-sm">
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
-                  <th className="px-5 py-2.5 font-semibold">Scanner</th>
+                  <th className="px-5 py-2.5 font-semibold">PC</th>
                   <th className="px-3 py-2.5 font-semibold">Institution</th>
-                  <th className="px-3 py-2.5 font-semibold">Model</th>
-                  <th className="px-3 py-2.5 font-semibold">Serial</th>
+                  <th className="px-3 py-2.5 font-semibold">Agent</th>
+                  <th className="px-3 py-2.5 font-semibold">People list</th>
                   <th className="px-3 py-2.5 font-semibold">Scans today</th>
-                  <th className="px-3 py-2.5 font-semibold">Last seen</th>
+                  <th className="px-3 py-2.5 font-semibold">Last heard</th>
                   <th className="px-5 py-2.5 text-right font-semibold">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {shown.map((d) => {
-                  const on = d.status === "online";
+                {shown.map((s, i) => {
+                  const h = HEALTH[s.health];
                   return (
-                    <tr key={d.id} className={cn("hover:bg-subtle/60", !on && "bg-rose-50/50 dark:bg-rose-500/5")}>
+                    <motion.tr key={s.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.03 }} className={cn("hover:bg-subtle/60", s.health === "offline" && "bg-rose-50/50 dark:bg-rose-500/5")}>
                       <td className="px-5 py-3">
-                        <p className="font-semibold text-heading">{d.name}</p>
-                        <p className="text-xs text-muted">{d.location}</p>
+                        <p className="font-semibold text-heading">{s.label}</p>
+                        <p className="flex items-center gap-1 text-xs text-muted">
+                          <MapPin className="h-3 w-3" /> {s.location || "Location not set"}
+                        </p>
                       </td>
-                      <td className="px-3 py-3">
-                        <div className="flex items-center gap-2">
-                          <InstitutionMark inst={d.inst} size={24} />
-                          <span className="truncate text-xs text-body">{d.inst.name}</span>
-                        </div>
+                      <td className="px-3 py-3 text-xs">
+                        <Link href={`/institutions?open=${s.institution_id}`} className="text-body hover:underline">
+                          {s.institution}
+                        </Link>
                       </td>
-                      <td className="px-3 py-3 text-xs text-body">{d.model}</td>
-                      <td className="px-3 py-3 font-mono text-xs text-muted">{d.serial}</td>
-                      <td className="px-3 py-3 font-mono text-xs text-heading">{d.scansToday}</td>
-                      <td className={cn("px-3 py-3 font-mono text-xs", on ? "text-body" : "font-semibold text-rose-600 dark:text-rose-400")}>{on ? "Just now" : `${d.lastSeenMins} min ago`}</td>
+                      <td className="px-3 py-3 font-mono text-xs text-muted">
+                        {s.agent_version ? `v${s.agent_version}` : "—"}
+                        {s.host ? <span className="block text-[10.5px] text-faint">{s.host}</span> : null}
+                      </td>
+                      <td className="px-3 py-3 font-mono text-xs text-body">{s.people_list_at ? `${s.people_count} · ${ago(s.people_list_at, now.getTime())}` : "—"}</td>
+                      <td className="px-3 py-3 font-mono text-xs text-heading">{s.scans_today}</td>
+                      <td className={cn("px-3 py-3 font-mono text-xs", s.health === "offline" ? "font-semibold text-rose-600 dark:text-rose-400" : "text-body")}>{s.enrolled_at ? ago(s.last_seen_at, now.getTime()) : "not set up"}</td>
                       <td className="px-5 py-3 text-right">
-                        <Pill tone={on ? "emerald" : "rose"}>
-                          <span className={cn("h-1.5 w-1.5 rounded-full", on ? "animate-pulse bg-emerald-500" : "bg-rose-500")} />
-                          {on ? "Online" : "Offline"}
+                        <Pill tone={h.tone}>
+                          <span className={cn("h-1.5 w-1.5 rounded-full", s.health === "online" ? "animate-pulse bg-emerald-500" : "bg-current opacity-60")} />
+                          {h.label}
                         </Pill>
+                        {s.last_error && <p className="mt-1 max-w-[220px] truncate text-[10.5px] text-amber-700 dark:text-amber-300" title={s.last_error}>{s.last_error}</p>}
                       </td>
-                    </tr>
+                    </motion.tr>
                   );
                 })}
               </tbody>

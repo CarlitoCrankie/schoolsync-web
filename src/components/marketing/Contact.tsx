@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, Loader2, Mail, MessageCircle, Phone, Send } from "lucide-react";
 import { Reveal } from "@/components/motion/Reveal";
 import { SectionHeading } from "@/components/marketing/SectionHeading";
-import { contact } from "@/content/site";
+import { useContact } from "./ContactContext";
 import { cn } from "@/lib/utils";
 
 type Status = "idle" | "sending" | "sent" | "error";
@@ -15,6 +15,7 @@ const field =
 const label = "mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-body";
 
 export function Contact() {
+  const contact = useContact();
   const [status, setStatus] = useState<Status>("idle");
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {

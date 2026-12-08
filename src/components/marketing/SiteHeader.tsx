@@ -6,10 +6,12 @@ import { AnimatePresence, motion } from "motion/react";
 import { CalendarCheck, LogIn, Menu, MessageCircle, X } from "lucide-react";
 import { Logo } from "@/components/brand/Logo";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { contact, nav } from "@/content/site";
+import { nav } from "@/content/site";
+import { useContact } from "./ContactContext";
 import { cn } from "@/lib/utils";
 
 export function SiteHeader() {
+  const contact = useContact();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
 

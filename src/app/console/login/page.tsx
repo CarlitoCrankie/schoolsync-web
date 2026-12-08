@@ -7,36 +7,43 @@ import { AlertCircle, Eye, EyeOff, Loader2, Lock, ShieldCheck } from "lucide-rea
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { DiamondMark } from "@/features/console/ConsoleContext";
 import { inputClass } from "@/features/auth/ui";
-import { saveSession } from "@/features/session/session";
+import { api, ApiError } from "@/features/console/api";
 import { useQueryParam } from "@/lib/useQuery";
 
-/** PREVIEW: any @diamondattendance.com email with password `demo1234`. Replace with POST /api/console/auth/login (+ 2FA). */
+/** Owner sign-in: email + password, then the 6-digit code from the authenticator app. Checked by the API. */
 export default function ConsoleLogin() {
   const router = useRouter();
   const reason = useQueryParam("reason");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needCode, setNeedCode] = useState(false);
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     document.title = "Console sign in — Diamond Attendance";
-  }, []);
+    api("/auth/me").then(() => router.replace("/")).catch(() => undefined);
+  }, [router]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     setBusy(true);
-    await new Promise((r) => setTimeout(r, 800));
-    if (!/@diamondattendance\.com$/i.test(email.trim()) || password !== "demo1234") {
+    try {
+      await api("/auth/login", { method: "POST", body: { email: email.trim(), password, code: needCode ? code.trim() : undefined } });
+      router.replace("/");
+    } catch (err) {
+      const ex = err as ApiError;
+      if (ex.code === "code_required") {
+        setNeedCode(true);
+      } else {
+        setError(ex.message);
+        if (needCode && ex.code === "invalid_credentials") setError("That code didn't work. Wait for the next one and try again.");
+      }
       setBusy(false);
-      setError("Those details don't match a console account.");
-      return;
     }
-    const name = email.trim().split("@")[0];
-    saveSession({ kind: "owner", identifier: email.trim(), name });
-    router.replace("/");
   }
 
   return (
@@ -63,11 +70,11 @@ export default function ConsoleLogin() {
           </p>
         )}
 
-        <label className="mt-5 block">
+        <label className={needCode ? "hidden" : "mt-5 block"}>
           <span className="mb-1.5 block text-[12px] font-semibold text-body">Work email</span>
           <input className={inputClass} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@diamondattendance.com" required />
         </label>
-        <label className="mt-4 block">
+        <label className={needCode ? "hidden" : "mt-4 block"}>
           <span className="mb-1.5 block text-[12px] font-semibold text-body">Password</span>
           <div className="relative">
             <input className={inputClass + " pr-10"} type={show ? "text" : "password"} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
@@ -77,13 +84,33 @@ export default function ConsoleLogin() {
           </div>
         </label>
 
+        {needCode && (
+          <label className="mt-5 block">
+            <span className="mb-1.5 block text-[12px] font-semibold text-body">Code from your authenticator app</span>
+            <input
+              className={inputClass + " text-center font-mono text-lg tracking-[0.4em]"}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus
+              maxLength={7}
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/[^\d ]/g, ""))}
+              placeholder="000000"
+              required
+            />
+            <button type="button" onClick={() => { setNeedCode(false); setCode(""); setError(""); }} className="mt-2 text-[11px] text-muted underline">
+              Use a different account
+            </button>
+          </label>
+        )}
+
         <button type="submit" disabled={busy} className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-blue py-3 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-70">
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />} Sign in
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />} {needCode ? "Verify" : "Sign in"}
         </button>
 
         <p className="mt-5 flex items-start gap-1.5 text-[11px] text-faint">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          Every action here is logged. Preview: any @diamondattendance.com email with password <code className="font-mono text-body">demo1234</code>.
+          Every action here is logged. Owner accounts are created on the server; ask the platform administrator.
         </p>
       </motion.form>
     </div>

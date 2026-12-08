@@ -5,10 +5,15 @@ import { HowItWorks } from "@/components/marketing/HowItWorks";
 import { SiteFooter } from "@/components/marketing/SiteFooter";
 import { SiteHeader } from "@/components/marketing/SiteHeader";
 import { Testimonials } from "@/components/marketing/Testimonials";
+import { ContactProvider } from "@/components/marketing/ContactContext";
+import { getSiteContact } from "@/content/contact";
 
-export default function HomePage() {
+export const revalidate = 60;
+
+export default async function HomePage() {
+  const contact = await getSiteContact();
   return (
-    <>
+    <ContactProvider value={contact}>
       <SiteHeader />
       <main id="top">
         <Hero />
@@ -17,7 +22,7 @@ export default function HomePage() {
         <Contact />
         <Testimonials />
       </main>
-      <SiteFooter />
-    </>
+      <SiteFooter contact={contact} />
+    </ContactProvider>
   );
 }

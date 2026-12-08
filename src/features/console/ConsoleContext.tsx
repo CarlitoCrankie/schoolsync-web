@@ -1,23 +1,25 @@
 "use client";
 
-import { createContext, useContext, useState } from "react";
-import { Activity, Building2, Fingerprint, LayoutGrid, ShieldCheck } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Activity, Building2, Fingerprint, LayoutGrid, Settings, ShieldCheck } from "lucide-react";
 import { BiometricLoader } from "@/components/brand/Biometric";
 import { AppShell, type NavItem } from "@/components/app/AppShell";
 import { ToastProvider } from "@/components/app/ui";
-import { institutions as seed, type Institution } from "@/features/auth/data";
-import { devicesFor } from "@/features/demo/data";
-import { useNow, useSession, type Session } from "@/features/session/session";
+import { useNow } from "@/features/session/session";
 import { dateKey, fmtDate } from "@/lib/format";
+import { api, type ApiInstitution, type ApiSite, type Owner } from "./api";
 
 export const OWNER_BRAND = "#1642a8";
 
 type Ctx = {
-  session: Session;
+  owner: Owner;
   now: Date;
   todayKey: string;
-  institutions: Institution[];
-  setInstitutions: React.Dispatch<React.SetStateAction<Institution[]>>;
+  /** Institutions and sites from the API, refreshed every minute and after every change. */
+  institutions: ApiInstitution[] | null;
+  sites: ApiSite[] | null;
+  reload: () => Promise<void>;
 };
 
 const ConsoleCtx = createContext<Ctx | null>(null);
@@ -37,37 +39,60 @@ export function DiamondMark({ size = 36 }: { size?: number }) {
 
 export function ConsoleLayout({ children }: { children: React.ReactNode }) {
   // Paths are relative to the console subdomain: "/login" is /console/login.
-  const { session, signOut } = useSession({ kind: "owner" }, "/login");
+  const router = useRouter();
   const now = useNow();
-  const [list, setList] = useState<Institution[]>(seed);
+  const [owner, setOwner] = useState<Owner | null>(null);
+  const [institutions, setInstitutions] = useState<ApiInstitution[] | null>(null);
+  const [sites, setSites] = useState<ApiSite[] | null>(null);
 
-  if (!session || !now) {
-    return (
-      <BiometricLoader label="Opening the console" />
-    );
-  }
+  const reload = useCallback(async () => {
+    const [i, s] = await Promise.all([api<ApiInstitution[]>("/platform/institutions"), api<ApiSite[]>("/platform/sites")]);
+    setInstitutions(i);
+    setSites(s);
+  }, []);
 
-  const offline = list.filter((i) => i.active).flatMap((i) => devicesFor(i)).filter((d) => d.status === "offline").length;
+  useEffect(() => {
+    api<{ owner: Owner }>("/auth/me")
+      .then((r) => setOwner(r.owner))
+      .catch(() => router.replace("/login"));
+  }, [router]);
+
+  useEffect(() => {
+    if (!owner) return;
+    reload().catch(() => undefined);
+    const t = setInterval(() => reload().catch(() => undefined), 60_000);
+    return () => clearInterval(t);
+  }, [owner, reload]);
+
+  if (!owner || !now) return <BiometricLoader label="Opening the console" />;
+
+  const needAttention = (sites ?? []).filter((s) => s.institution_status === "active" && s.health !== "online").length;
   const nav: NavItem[] = [
     { href: "/", label: "Overview", icon: LayoutGrid },
-    { href: "/institutions", label: "Institutions", icon: Building2, badge: list.length },
-    { href: "/devices", label: "Scanners & agents", icon: Fingerprint, badge: offline || undefined, badgeTone: "rose" },
+    { href: "/institutions", label: "Institutions", icon: Building2, badge: institutions?.length || undefined },
+    { href: "/devices", label: "School PCs", icon: Fingerprint, badge: needAttention || undefined, badgeTone: "rose" },
     { href: "/live", label: "Live sync", icon: Activity },
+    { href: "/settings", label: "Website contacts", icon: Settings },
   ];
-  const name = session.name || session.identifier.split("@")[0];
+  const name = owner.name || owner.email.split("@")[0];
   const todayKey = dateKey(now);
+
+  async function signOut() {
+    await api("/auth/logout", { method: "POST", body: {} }).catch(() => undefined);
+    router.replace("/login");
+  }
 
   return (
     <ToastProvider>
-      <ConsoleCtx.Provider value={{ session, now, todayKey, institutions: list, setInstitutions: setList }}>
+      <ConsoleCtx.Provider value={{ owner, now, todayKey, institutions, sites, reload }}>
         <AppShell
           brand={{ mark: <DiamondMark />, name: "Diamond Attendance", sub: "Owner console" }}
           brandColor={OWNER_BRAND}
           nav={nav}
           user={{ name: name.charAt(0).toUpperCase() + name.slice(1), role: "Platform owner", initials: name.slice(0, 2).toUpperCase() }}
-          notifications={offline}
+          notifications={needAttention}
           poweredBy={false}
-          onSignOut={() => signOut()}
+          onSignOut={() => void signOut()}
           topLeft={
             <div className="flex items-center gap-2 text-xs">
               <span className="hidden items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-700 sm:flex dark:bg-amber-500/15 dark:text-amber-300">
@@ -79,7 +104,7 @@ export function ConsoleLayout({ children }: { children: React.ReactNode }) {
           footer={
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>© {now.getFullYear()} Diamond Attendance</span>
-              <span className="font-mono">console</span>
+              <span className="font-mono">{owner.email}</span>
             </div>
           }
         >

@@ -1,24 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AlertTriangle, Cpu, KeyRound, LogIn, LogOut, RefreshCw, UserPlus, Users } from "lucide-react";
+import { Activity, AlertTriangle, Cpu, LogIn, LogOut, RefreshCw, UserPlus, Users } from "lucide-react";
 import { EmptyState, PageHeader, Panel, PanelHeader, Pill, StatCard, fieldClass } from "@/components/app/ui";
 import { cn } from "@/lib/utils";
+import { useConsole } from "@/features/console/ConsoleContext";
+import { API_URL, api } from "@/features/console/api";
 
-/**
- * Live sync: what the real API has received from a school's PC, refreshed every few seconds.
- *
- * INTERIM until owner logins exist: the owner pastes the platform token. It is kept in this browser tab only
- * (sessionStorage: gone when the tab closes), sent only to the API, and never stored on the website's servers.
- */
-const DEFAULT_API = process.env.NEXT_PUBLIC_API_URL ?? "https://api.diamondattendance.com";
+/** Live sync: what the real API has received from a school's PC, refreshed every few seconds. */
 const POLL_MS = 5000;
-const S_TOKEN = "da_console_token";
-const S_API = "da_console_api";
 const S_INST = "da_console_inst";
 
-type Inst = { id: string; name: string; slug: string; sites: number; last_agent_seen: string | null };
 type Site = {
   id: string; label: string; enrolled_at: string | null; last_seen_at: string | null; agent_version: string | null; host: string | null;
   source_ok: boolean | null; last_error: string | null; pending_scans: number | null; clock_skew_seconds: number | null;
@@ -58,68 +51,38 @@ function ago(iso: string | null, now: number): string {
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export default function LiveSync() {
-  const [api, setApi] = useState(DEFAULT_API);
-  const [token, setToken] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [insts, setInsts] = useState<Inst[] | null>(null);
+  const { institutions } = useConsole();
   const [instId, setInstId] = useState<string>("");
   const [data, setData] = useState<ActivityData | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const seen = useRef<Set<string> | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
+  const insts = institutions?.filter((i) => i.status === "active") ?? null;
+  const loading = !institutions;
 
   useEffect(() => {
-    setToken(read(S_TOKEN));
-    setApi(read(S_API) ?? DEFAULT_API);
-    setInstId(read(S_INST) ?? "");
     document.title = "Live sync — Diamond Attendance console";
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
 
-  const call = useCallback(
-    async <T,>(path: string): Promise<T> => {
-      const res = await fetch(api.replace(/\/$/, "") + path, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
-      if (res.status === 401) throw Object.assign(new Error("The token was not accepted."), { auth: true });
-      if (!res.ok) throw new Error(`The API answered ${res.status}.`);
-      return res.json() as Promise<T>;
-    },
-    [api, token],
-  );
-
-  const disconnect = useCallback((msg = "") => {
-    write(S_TOKEN, null);
-    setToken(null);
-    setInsts(null);
-    setData(null);
-    setError(msg);
-  }, []);
-
-  // institutions, once connected
+  // pick the remembered institution, else the first with a PC
   useEffect(() => {
-    if (!token) return;
-    setLoading(true);
-    call<Inst[]>("/platform/institutions")
-      .then((list) => {
-        setInsts(list);
-        setError("");
-        setInstId((cur) => (list.some((i) => i.id === cur) ? cur : list.find((i) => i.sites > 0)?.id ?? list[0]?.id ?? ""));
-      })
-      .catch((e) => (e.auth ? disconnect(e.message) : setError(`${e.message} Is the API address right?`)))
-      .finally(() => setLoading(false));
-  }, [token, call, disconnect]);
+    if (!insts || instId) return;
+    const saved = read(S_INST);
+    setInstId(insts.find((i) => i.id === saved)?.id ?? insts.find((i) => i.sites > 0)?.id ?? insts[0]?.id ?? "");
+  }, [insts, instId]);
 
   // live activity
   useEffect(() => {
-    if (!token || !instId) return;
+    if (!instId) return;
     write(S_INST, instId);
     seen.current = null;
     let stop = false;
     const tick = async () => {
       try {
-        const d = await call<ActivityData>(`/platform/institutions/${instId}/activity?limit=50`);
+        const d = await api<ActivityData>(`/platform/institutions/${instId}/activity?limit=50`);
         if (stop) return;
         const ids = d.recent_scans.map((s) => `s${s.id}`).concat(d.recent_people.map((p) => `p${p.id}`));
         if (seen.current) setFresh(new Set(ids.filter((i) => !seen.current!.has(i))));
@@ -127,9 +90,7 @@ export default function LiveSync() {
         setData(d);
         setError("");
       } catch (e) {
-        const err = e as Error & { auth?: boolean };
-        if (err.auth) disconnect(err.message);
-        else if (!stop) setError(`Can't reach the API right now (${err.message}). Retrying…`);
+        if (!stop) setError(`${(e as Error).message} Retrying…`);
       }
     };
     tick();
@@ -138,48 +99,7 @@ export default function LiveSync() {
       stop = true;
       clearInterval(t);
     };
-  }, [token, instId, call, disconnect]);
-
-  if (!token) {
-    return (
-      <div>
-        <PageHeader eyebrow="Real data" title="Live sync" sub="Watch what a school's PC sends to the API, as it arrives." />
-        <Panel className="max-w-lg">
-          <form
-            className="space-y-4 p-5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (draft.trim().length < 32) return setError("That doesn't look like the platform token (it is at least 32 characters).");
-              write(S_TOKEN, draft.trim());
-              write(S_API, api.trim());
-              setToken(draft.trim());
-              setDraft("");
-            }}
-          >
-            <div className="flex items-start gap-3 rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
-              <KeyRound className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Paste the platform token from your password manager. It stays in this browser tab only and is forgotten when you close it.
-                Only do this on your own computer.
-              </span>
-            </div>
-            <label className="block">
-              <span className="mb-1.5 block text-[12px] font-semibold text-body">API address</span>
-              <input className={fieldClass} value={api} onChange={(e) => setApi(e.target.value)} />
-            </label>
-            <label className="block">
-              <span className="mb-1.5 block text-[12px] font-semibold text-body">Platform token</span>
-              <input className={fieldClass} type="password" autoComplete="off" value={draft} onChange={(e) => setDraft(e.target.value)} />
-            </label>
-            {error && <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{error}</p>}
-            <button type="submit" className="flex items-center gap-2 rounded-xl bg-brand-blue px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110">
-              <LogIn className="h-4 w-4" /> Connect
-            </button>
-          </form>
-        </Panel>
-      </div>
-    );
-  }
+  }, [instId]);
 
   const site = data?.sites[0];
   const online = site?.last_seen_at ? now - new Date(site.last_seen_at).getTime() < 3 * 60_000 : false;
@@ -189,7 +109,7 @@ export default function LiveSync() {
       <PageHeader
         eyebrow="Real data"
         title="Live sync"
-        sub={`Refreshes every ${POLL_MS / 1000} seconds from ${api.replace(/^https?:\/\//, "")}.`}
+        sub={`Refreshes every ${POLL_MS / 1000} seconds from ${API_URL.replace(/^https?:\/\//, "")}.`}
         actions={
           <div className="flex items-center gap-2">
             <select value={instId} onChange={(e) => setInstId(e.target.value)} className={cn(fieldClass, "w-auto py-2")} disabled={!insts}>
@@ -200,9 +120,6 @@ export default function LiveSync() {
                 </option>
               ))}
             </select>
-            <button onClick={() => disconnect()} className="flex items-center gap-1.5 rounded-xl border border-line px-3 py-2 text-xs font-semibold text-body hover:bg-subtle">
-              <LogOut className="h-3.5 w-3.5" /> Forget token
-            </button>
           </div>
         }
       />

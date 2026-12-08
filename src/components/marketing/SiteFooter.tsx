@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/Logo";
-import { contact, nav } from "@/content/site";
+import { contact as builtIn, nav } from "@/content/site";
+import type { SiteContact } from "@/content/contact";
 
-export function SiteFooter() {
+export function SiteFooter({ contact = builtIn }: { contact?: SiteContact }) {
   return (
     <footer className="bg-card pb-8 pt-14">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

@@ -3,54 +3,63 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Briefcase,
   Building2,
   Check,
   Copy,
-  Fingerprint,
+  Cpu,
   GraduationCap,
   ImagePlus,
   KeyRound,
-  Palette,
+  MapPin,
+  Pencil,
   Plus,
   Power,
   Search,
+  Settings2,
   Trash2,
-  Briefcase,
 } from "lucide-react";
 import { Button, EmptyState, Field, Modal, PageHeader, Panel, Pill, Segmented, fieldClass, useToast } from "@/components/app/ui";
 import { InstitutionMark } from "@/features/auth/ui";
 import type { Institution, InstitutionType } from "@/features/auth/data";
 import { useConsole } from "@/features/console/ConsoleContext";
-import { instStats } from "@/features/console/stats";
+import { HEALTH, ago, api, markOf, typeLabel, type ApiInstitution, type ApiSite } from "@/features/console/api";
 import { useQueryParam } from "@/lib/useQuery";
 import { cn } from "@/lib/utils";
 
+const apiType = (t: InstitutionType) => (t === "school" ? "school" : "corporate");
+const slugify = (name: string) =>
+  name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+const MAX_LOGO_BYTES = 280_000;
+
 export default function InstitutionsPage() {
-  const { institutions, setInstitutions, now } = useConsole();
-  const toast = useToast();
+  const { institutions, sites, now, reload } = useConsole();
   const [q, setQ] = useState("");
-  const [type, setType] = useState<"all" | InstitutionType>("all");
+  const [status, setStatus] = useState<"all" | "active" | "disabled">("all");
   const [wizard, setWizard] = useState(false);
-  const [brandFor, setBrandFor] = useState<Institution | null>(null);
-  const [toggleFor, setToggleFor] = useState<Institution | null>(null);
+  const [manage, setManage] = useState<string | null>(null);
   const isNew = useQueryParam("new");
+  const open = useQueryParam("open");
   useEffect(() => {
     if (isNew) setWizard(true);
   }, [isNew]);
+  useEffect(() => {
+    if (open) setManage(open);
+  }, [open]);
 
-  const stats = useMemo(() => institutions.map((i) => instStats(i, now)), [institutions, now]);
-  const shown = stats.filter((s) => (type === "all" || s.inst.type === type) && `${s.inst.name} ${s.inst.location}`.toLowerCase().includes(q.toLowerCase()));
-
-  const update = (id: string, patch: Partial<Institution>) => setInstitutions((list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+  const list = institutions ?? [];
+  const shown = list.filter((i) => (status === "all" || i.status === status) && `${i.name} ${i.city ?? ""}`.toLowerCase().includes(q.toLowerCase()));
+  const current = list.find((i) => i.id === manage) ?? null;
 
   return (
     <div>
       <PageHeader
         eyebrow="Institutions"
         title="Institutions"
-        sub="Schools and organisations on Diamond Attendance. Only these appear on the sign-in page."
+        sub="Schools and organisations on Diamond Attendance. Disabled ones keep their data but are hidden and stop working."
         actions={
           <Button icon={Plus} onClick={() => setWizard(true)}>
             Onboard institution
@@ -64,120 +73,587 @@ export default function InstitutionsPage() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or town…" className={cn(fieldClass, "pl-9")} />
         </div>
         <Segmented
-          layoutId="inst-type"
-          value={type}
-          onChange={setType}
+          layoutId="inst-status"
+          value={status}
+          onChange={setStatus}
           options={[
-            { value: "all", label: "All" },
-            { value: "school", label: "Schools" },
-            { value: "organisation", label: "Organisations" },
+            { value: "all", label: `All (${list.length})` },
+            { value: "active", label: "Active" },
+            { value: "disabled", label: `Disabled (${list.filter((i) => i.status === "disabled").length})` },
           ]}
         />
       </div>
 
-      {shown.length === 0 ? (
+      {!institutions ? (
         <Panel>
-          <EmptyState icon={Building2} title="No institutions match" body="Try a different search." />
+          <EmptyState icon={Building2} title="Loading…" />
+        </Panel>
+      ) : shown.length === 0 ? (
+        <Panel>
+          <EmptyState icon={Building2} title={list.length ? "No institutions match" : "No institutions yet"} body={list.length ? "Try a different search." : "Onboard your first school or organisation."} />
         </Panel>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {shown.map((s, i) => (
-            <motion.div key={s.inst.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Panel className={cn("overflow-hidden", !s.inst.active && "opacity-70")}>
-                <div className="h-14" style={{ background: `linear-gradient(135deg, ${s.inst.brand.primary}, ${s.inst.brand.secondary})` }} />
-                <div className="-mt-7 px-5 pb-5">
-                  <InstitutionMark inst={s.inst} size={52} className="ring-4 ring-card" />
-                  <div className="mt-3 flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate font-display text-base font-bold text-heading">{s.inst.name}</p>
-                      <p className="text-xs text-muted">
-                        {s.inst.type === "school" ? "School" : "Organisation"} · {s.inst.location}
-                      </p>
-                    </div>
-                    {s.inst.active ? <Pill tone="emerald">Active</Pill> : <Pill tone="slate">Deactivated</Pill>}
-                  </div>
-                  <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-                    {[
-                      ["People", s.people || "—"],
-                      ["Today", s.inst.active ? `${s.rate}%` : "—"],
-                      ["Scanners", `${s.online}/${s.devices.length}`],
-                    ].map(([l, v]) => (
-                      <div key={l} className="rounded-xl bg-card-muted py-2 ring-1 ring-line">
-                        <p className="text-[10.5px] text-muted">{l}</p>
-                        <p className="font-mono text-sm font-bold text-heading">{v}</p>
+          {shown.map((i, n) => {
+            const m = markOf(i);
+            const people = i.students + i.staff;
+            return (
+              <motion.div key={i.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: n * 0.04 }}>
+                <Panel className={cn("overflow-hidden", i.status === "disabled" && "opacity-75")}>
+                  <div className="h-14" style={{ background: `linear-gradient(135deg, ${m.brand.primary}, ${m.brand.secondary})` }} />
+                  <div className="-mt-7 px-5 pb-5">
+                    <InstitutionMark inst={m} size={52} className="ring-4 ring-card" />
+                    <div className="mt-3 flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-display text-base font-bold text-heading">{i.name}</p>
+                        <p className="text-xs text-muted">
+                          {typeLabel(i.type)}
+                          {i.city ? ` · ${i.city}` : ""}
+                        </p>
                       </div>
-                    ))}
+                      {i.status === "active" ? <Pill tone="emerald">Active</Pill> : <Pill tone="slate">Disabled</Pill>}
+                    </div>
+                    <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+                      {[
+                        ["People", people || "—"],
+                        ["In today", i.status === "active" && people ? i.present_today : "—"],
+                        ["School PCs", i.sites ? `${i.sites_online}/${i.sites}` : "—"],
+                      ].map(([l, v]) => (
+                        <div key={String(l)} className="rounded-xl bg-card-muted py-2 ring-1 ring-line">
+                          <p className="text-[10.5px] text-muted">{l}</p>
+                          <p className="font-mono text-sm font-bold text-heading">{v}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-3 truncate font-mono text-[11px] text-faint">
+                      {i.status === "disabled"
+                        ? `Disabled ${ago(i.disabled_at, now.getTime())}${i.disabled_reason ? ` · ${i.disabled_reason}` : ""}`
+                        : [i.email, i.phone].filter(Boolean).join(" · ") || `Added ${ago(i.created_at, now.getTime())}`}
+                    </p>
+                    <div className="mt-4">
+                      <Button size="sm" variant="secondary" icon={Settings2} onClick={() => setManage(i.id)}>
+                        Manage
+                      </Button>
+                    </div>
                   </div>
-                  <p className="mt-3 truncate font-mono text-[11px] text-faint">
-                    {s.inst.contact.email} · {s.inst.contact.phone}
-                  </p>
-                  <div className="mt-4 flex gap-2">
-                    <Button size="sm" variant="secondary" icon={Palette} onClick={() => setBrandFor(s.inst)}>
-                      Branding
-                    </Button>
-                    <Button size="sm" variant={s.inst.active ? "ghost" : "secondary"} icon={Power} onClick={() => setToggleFor(s.inst)}>
-                      {s.inst.active ? "Deactivate" : "Reactivate"}
-                    </Button>
-                  </div>
-                </div>
-              </Panel>
-            </motion.div>
-          ))}
+                </Panel>
+              </motion.div>
+            );
+          })}
         </div>
       )}
 
-      <OnboardWizard
-        open={wizard}
-        onClose={() => setWizard(false)}
-        taken={institutions.map((i) => i.id)}
-        onCreate={(inst) => {
-          setInstitutions((l) => [...l, inst]);
-          toast(`${inst.name} onboarded`);
-        }}
-      />
-
-      {brandFor && (
-        <BrandingModal
-          inst={brandFor}
-          onClose={() => setBrandFor(null)}
-          onSave={(patch) => {
-            update(brandFor.id, patch);
-            setBrandFor(null);
-            toast(`Branding updated for ${brandFor.name}`);
+      <OnboardWizard open={wizard} onClose={() => setWizard(false)} onDone={() => reload()} />
+      {current && (
+        <ManageModal
+          inst={current}
+          sites={(sites ?? []).filter((s) => s.institution_id === current.id)}
+          onClose={() => {
+            setManage(null);
+            void reload();
           }}
+          reload={reload}
         />
       )}
+    </div>
+  );
+}
 
-      <Modal
-        open={!!toggleFor}
-        onClose={() => setToggleFor(null)}
-        title={toggleFor?.active ? "Deactivate institution?" : "Reactivate institution?"}
-        icon={Power}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setToggleFor(null)}>
+/* ───────────────────────── Manage one institution ───────────────────────── */
+
+type Tab = "details" | "pcs" | "branding" | "status";
+
+function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; sites: ApiSite[]; onClose: () => void; reload: () => Promise<void> }) {
+  const [tab, setTab] = useState<Tab>("details");
+  return (
+    <Modal open wide onClose={onClose} title={inst.name} icon={Building2}>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <InstitutionMark inst={markOf(inst)} size={40} />
+          <div>
+            <p className="text-xs text-muted">
+              {typeLabel(inst.type)}
+              {inst.city ? ` · ${inst.city}` : ""} · <span className="font-mono">{inst.slug}</span>
+            </p>
+            {inst.status === "active" ? <Pill tone="emerald">Active</Pill> : <Pill tone="slate">Disabled</Pill>}
+          </div>
+        </div>
+        <Segmented
+          layoutId="manage-tab"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "details", label: "Details" },
+            { value: "pcs", label: `School PCs (${sites.length})` },
+            { value: "branding", label: "Branding" },
+            { value: "status", label: inst.status === "active" ? "Disable / delete" : "Enable / delete" },
+          ]}
+        />
+      </div>
+      {tab === "details" && <DetailsTab inst={inst} reload={reload} />}
+      {tab === "pcs" && <PcsTab inst={inst} sites={sites} reload={reload} />}
+      {tab === "branding" && <BrandingTab inst={inst} reload={reload} />}
+      {tab === "status" && <StatusTab inst={inst} reload={reload} onDeleted={onClose} />}
+    </Modal>
+  );
+}
+
+function DetailsTab({ inst, reload }: { inst: ApiInstitution; reload: () => Promise<void> }) {
+  const toast = useToast();
+  const [f, setF] = useState({
+    name: inst.name,
+    type: (inst.type === "school" ? "school" : "organisation") as InstitutionType,
+    city: inst.city ?? "",
+    address: inst.address ?? "",
+    contact_person: inst.contact_person ?? "",
+    phone: inst.phone ?? "",
+    email: inst.email ?? "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF((s) => ({ ...s, [k]: e.target.value }));
+  async function save() {
+    setBusy(true);
+    setErr("");
+    try {
+      await api(`/platform/institutions/${inst.id}`, {
+        method: "PATCH",
+        body: {
+          name: f.name.trim(), type: apiType(f.type), city: f.city.trim() || null, address: f.address.trim() || null,
+          contact_person: f.contact_person.trim() || null, phone: f.phone.trim() || null, email: f.email.trim() || null,
+        },
+      });
+      await reload();
+      toast("Details saved");
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="space-y-4">
+      <TypePicker value={f.type} onChange={(t) => setF((s) => ({ ...s, type: t }))} />
+      <Field label="Name">
+        <input className={fieldClass} value={f.name} onChange={set("name")} />
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Town / city">
+          <input className={fieldClass} value={f.city} onChange={set("city")} />
+        </Field>
+        <Field label="Address">
+          <input className={fieldClass} value={f.address} onChange={set("address")} />
+        </Field>
+        <Field label="Contact person">
+          <input className={fieldClass} value={f.contact_person} onChange={set("contact_person")} />
+        </Field>
+        <Field label="Contact phone" hint="Shown to parents and staff">
+          <input className={fieldClass} value={f.phone} onChange={set("phone")} />
+        </Field>
+      </div>
+      <Field label="Contact email">
+        <input className={fieldClass} type="email" value={f.email} onChange={set("email")} />
+      </Field>
+      {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err}</p>}
+      <div className="flex justify-end">
+        <Button icon={Check} disabled={busy || f.name.trim().length < 2} onClick={save}>
+          Save details
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function CodeBox({ code, expires, label }: { code: string; expires: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+      <p className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
+        <KeyRound className="h-4 w-4" /> Setup code for {label}
+      </p>
+      <div className="mt-2 flex items-center gap-3">
+        <span className="font-mono text-2xl font-bold tracking-widest text-heading">{code}</span>
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard?.writeText(code);
+            setCopied(true);
+          }}
+          className="rounded-md p-1.5 text-muted hover:bg-white/60 hover:text-heading dark:hover:bg-white/10"
+          aria-label="Copy code"
+        >
+          {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+        </button>
+      </div>
+      <p className="mt-2 text-xs text-amber-800 dark:text-amber-200/80">
+        Type it into Setup.cmd on that PC. Works once, until {new Date(expires).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}. You can make a new one here if it runs out.
+      </p>
+    </div>
+  );
+}
+
+function PcsTab({ inst, sites, reload }: { inst: ApiInstitution; sites: ApiSite[]; reload: () => Promise<void> }) {
+  const toast = useToast();
+  const { now } = useConsole();
+  const [codes, setCodes] = useState<Record<string, { code: string; expires_at: string }>>({});
+  const [adding, setAdding] = useState(false);
+  const [label, setLabel] = useState("");
+  const [location, setLocation] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editLoc, setEditLoc] = useState({ label: "", location: "" });
+  const [removing, setRemoving] = useState<ApiSite | null>(null);
+  const [err, setErr] = useState("");
+
+  async function run(fn: () => Promise<unknown>) {
+    setErr("");
+    try {
+      await fn();
+      await reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">Each school PC runs ZKTime and the DiamondAttendance agent. Say where it is, so anyone can find it later.</p>
+      {sites.length === 0 && !adding && <p className="rounded-xl bg-subtle/60 px-3 py-4 text-center text-sm text-muted">No PC added yet.</p>}
+      {sites.map((s) => {
+        const h = HEALTH[s.health];
+        return (
+          <div key={s.id} className="rounded-xl border border-line bg-card-muted p-3">
+            {editing === s.id ? (
+              <div className="grid gap-2 sm:grid-cols-[1fr_1.4fr_auto]">
+                <input className={fieldClass} value={editLoc.label} onChange={(e) => setEditLoc((v) => ({ ...v, label: e.target.value }))} placeholder="Name" />
+                <input className={fieldClass} value={editLoc.location} onChange={(e) => setEditLoc((v) => ({ ...v, location: e.target.value }))} placeholder="Where it is" />
+                <Button
+                  size="sm"
+                  icon={Check}
+                  onClick={() =>
+                    run(async () => {
+                      await api(`/platform/sites/${s.id}`, { method: "PATCH", body: { label: editLoc.label.trim(), location: editLoc.location.trim() || null } });
+                      setEditing(null);
+                      toast("PC updated");
+                    })
+                  }
+                >
+                  Save
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 font-semibold text-heading">
+                    <Cpu className="h-4 w-4 text-faint" /> {s.label} <Pill tone={h.tone}>{h.label}</Pill>
+                  </p>
+                  <p className="mt-0.5 flex items-center gap-1 text-xs text-muted">
+                    <MapPin className="h-3 w-3" /> {s.location || "Location not set"}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-faint">
+                    {s.enrolled_at
+                      ? `Set up ${ago(s.enrolled_at, now.getTime())} · last heard ${ago(s.last_seen_at, now.getTime())}${s.agent_version ? ` · agent v${s.agent_version}` : ""}${s.host ? ` on ${s.host}` : ""}`
+                      : s.code_expires_at
+                        ? `Waiting for Setup.cmd · code valid until ${new Date(s.code_expires_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`
+                        : "The setup code expired. Make a new one."}
+                  </p>
+                </div>
+                <div className="flex gap-1.5">
+                  {!s.enrolled_at && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={KeyRound}
+                      onClick={() =>
+                        run(async () => {
+                          const c = await api<{ code: string; expires_at: string }>(`/platform/sites/${s.id}/code`, { method: "POST", body: {} });
+                          setCodes((m) => ({ ...m, [s.id]: c }));
+                        })
+                      }
+                    >
+                      New code
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={Pencil}
+                    onClick={() => {
+                      setEditing(s.id);
+                      setEditLoc({ label: s.label, location: s.location ?? "" });
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setRemoving(s)}>
+                    Remove
+                  </Button>
+                </div>
+              </div>
+            )}
+            {codes[s.id] && (
+              <div className="mt-3">
+                <CodeBox code={codes[s.id].code} expires={codes[s.id].expires_at} label={s.label} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {adding ? (
+        <div className="space-y-3 rounded-xl border border-dashed border-line-strong p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Name">
+              <input className={fieldClass} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Admin office PC" />
+            </Field>
+            <Field label="Where it is">
+              <input className={fieldClass} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g. Admin block, beside the main gate" />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
               Cancel
             </Button>
             <Button
-              variant={toggleFor?.active ? "danger" : "primary"}
-              onClick={() => {
-                if (!toggleFor) return;
-                update(toggleFor.id, { active: !toggleFor.active });
-                toast(`${toggleFor.name} ${toggleFor.active ? "deactivated" : "reactivated"}`, toggleFor.active ? "warning" : "success");
-                setToggleFor(null);
-              }}
+              size="sm"
+              icon={Plus}
+              disabled={label.trim().length < 2}
+              onClick={() =>
+                run(async () => {
+                  const r = await api<{ code: string; expires_at: string; agent_id: string }>(`/platform/institutions/${inst.id}/sites`, {
+                    method: "POST",
+                    body: { label: label.trim(), location: location.trim() || undefined },
+                  });
+                  setCodes((m) => ({ ...m, [r.agent_id]: r }));
+                  setAdding(false);
+                  setLabel("");
+                  setLocation("");
+                })
+              }
             >
-              {toggleFor?.active ? "Deactivate" : "Reactivate"}
+              Add PC and make a code
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button size="sm" variant="secondary" icon={Plus} onClick={() => setAdding(true)}>
+          Add a school PC
+        </Button>
+      )}
+      {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err}</p>}
+
+      <Modal
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        title="Remove this PC?"
+        icon={Trash2}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRemoving(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() =>
+                run(async () => {
+                  await api(`/platform/sites/${removing!.id}`, { method: "DELETE", body: {} });
+                  setRemoving(null);
+                  toast("PC removed", "warning");
+                })
+              }
+            >
+              Remove PC
             </Button>
           </>
         }
       >
         <p className="text-sm text-body">
-          {toggleFor?.active
-            ? `${toggleFor?.name} will disappear from the sign-in page and nobody there can sign in. Scanner data is kept and nothing is deleted.`
-            : `${toggleFor?.name} will appear on the sign-in page again and its accounts can sign in.`}
+          {removing?.label} stops sending scans straight away: its key no longer works. Scans it already sent are kept. To use that PC again, add it as a new PC and run Setup.cmd with the new code.
         </p>
       </Modal>
+    </div>
+  );
+}
+
+function BrandingTab({ inst, reload }: { inst: ApiInstitution; reload: () => Promise<void> }) {
+  const toast = useToast();
+  const m = markOf(inst);
+  const [primary, setPrimary] = useState(m.brand.primary);
+  const [secondary, setSecondary] = useState(m.brand.secondary);
+  const [logo, setLogo] = useState<string | undefined>(m.logo);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setErr("");
+    if (logo && logo.length > MAX_LOGO_BYTES) return setErr("That logo is too large. Use an image under about 200 KB.");
+    setBusy(true);
+    try {
+      await api(`/platform/institutions/${inst.id}/branding`, { method: "PATCH", body: { primary_color: primary, secondary_color: secondary, logo_url: logo ?? null } });
+      await reload();
+      toast("Branding saved");
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="grid gap-5 sm:grid-cols-2">
+      <div className="space-y-4">
+        <LogoField logo={logo} onChange={setLogo} />
+        <ColorField label="Primary colour" value={primary} onChange={setPrimary} />
+        <ColorField label="Accent colour" value={secondary} onChange={setSecondary} />
+        {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err}</p>}
+        <Button icon={Check} disabled={busy} onClick={save}>
+          Save branding
+        </Button>
+      </div>
+      <BrandPreview name={inst.name} type={m.type} initials={m.initials} logo={logo} primary={primary} secondary={secondary} />
+    </div>
+  );
+}
+
+function StatusTab({ inst, reload, onDeleted }: { inst: ApiInstitution; reload: () => Promise<void>; onDeleted: () => void }) {
+  const toast = useToast();
+  const [reason, setReason] = useState("");
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [removed, setRemoved] = useState<Record<string, number> | null>(null);
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setErr("");
+    try {
+      await fn();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+
+  if (removed) {
+    return (
+      <div className="space-y-3 text-sm">
+        <p className="font-semibold text-heading">{inst.name} and all its data were deleted.</p>
+        <ul className="font-mono text-xs text-muted">
+          {Object.entries(removed).map(([t, n]) => (
+            <li key={t}>
+              {t}: {n}
+            </li>
+          ))}
+        </ul>
+        <Button
+          onClick={() => {
+            onDeleted();
+            void reload();
+          }}
+        >
+          Close
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {inst.status === "active" ? (
+        <section className="space-y-3">
+          <h3 className="flex items-center gap-2 font-semibold text-heading">
+            <Power className="h-4 w-4" /> Disable (put on hold)
+          </h3>
+          <p className="text-sm text-body">
+            Everything is kept. While disabled: it disappears from the sign-in page, nobody there can sign in, no parent messages go out, and its PC&apos;s scans are held on the PC until you enable it again.
+          </p>
+          <Field label="Reason (only you see this)">
+            <input className={fieldClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Subscription paused until January" />
+          </Field>
+          <Button
+            variant="danger"
+            icon={Power}
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await api(`/platform/institutions/${inst.id}/disable`, { method: "POST", body: { reason: reason.trim() || undefined } });
+                await reload();
+                toast(`${inst.name} disabled`, "warning");
+              })
+            }
+          >
+            Disable {inst.name}
+          </Button>
+        </section>
+      ) : (
+        <section className="space-y-3">
+          <h3 className="flex items-center gap-2 font-semibold text-heading">
+            <Power className="h-4 w-4" /> Enable again
+          </h3>
+          <p className="text-sm text-body">It returns to the sign-in page, logins work again, and its PC sends the scans it held. Scans older than 15 minutes don&apos;t text parents.</p>
+          <Button
+            icon={Power}
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await api(`/platform/institutions/${inst.id}/enable`, { method: "POST", body: {} });
+                await reload();
+                toast(`${inst.name} enabled`);
+              })
+            }
+          >
+            Enable {inst.name}
+          </Button>
+        </section>
+      )}
+
+      <section className="space-y-3 rounded-2xl border border-rose-300 bg-rose-50/60 p-4 dark:border-rose-500/30 dark:bg-rose-500/5">
+        <h3 className="flex items-center gap-2 font-semibold text-rose-700 dark:text-rose-300">
+          <AlertTriangle className="h-4 w-4" /> Delete for good
+        </h3>
+        <p className="text-sm text-body">
+          Removes the institution and everything that belongs to it from DiamondAttendance: people, parents, scans, attendance, messages, school PCs, logins and settings. This cannot be undone. The school&apos;s own ZKTime is not touched.
+        </p>
+        {inst.status === "active" ? (
+          <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">Disable it first.</p>
+        ) : (
+          <>
+            <Field label={`Type its name to confirm: ${inst.name}`}>
+              <input className={fieldClass} value={typed} onChange={(e) => setTyped(e.target.value)} />
+            </Field>
+            <Button
+              variant="danger"
+              icon={Trash2}
+              disabled={busy || typed.trim().toLowerCase() !== inst.name.trim().toLowerCase()}
+              onClick={() =>
+                run(async () => {
+                  const r = await api<{ removed: Record<string, number> }>(`/platform/institutions/${inst.id}`, { method: "DELETE", body: { confirm: typed } });
+                  setRemoved(r.removed); // the list is refreshed when this window closes
+                })
+              }
+            >
+              Delete {inst.name} and all its data
+            </Button>
+          </>
+        )}
+      </section>
+      {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err}</p>}
+    </div>
+  );
+}
+
+function TypePicker({ value, onChange }: { value: InstitutionType; onChange: (t: InstitutionType) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      {(
+        [
+          ["school", "School", GraduationCap, "Students, parents and staff"],
+          ["organisation", "Organisation", Briefcase, "Staff only"],
+        ] as const
+      ).map(([v, l, I, d]) => (
+        <button key={v} type="button" onClick={() => onChange(v)} className={cn("flex items-start gap-3 rounded-xl border p-3 text-left transition-colors", value === v ? "border-[color:var(--brand-fg)] bg-[color:var(--brand-fg)]/5 ring-2 ring-[color:var(--brand-fg)]/20" : "border-line hover:bg-subtle")}>
+          <I className="mt-0.5 h-5 w-5 text-[color:var(--brand-fg)]" />
+          <span>
+            <span className="block text-sm font-semibold text-heading">{l}</span>
+            <span className="text-xs text-muted">{d}</span>
+          </span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -258,83 +734,49 @@ function LogoField({ logo, onChange }: { logo?: string; onChange: (v?: string) =
   );
 }
 
-function BrandingModal({ inst, onClose, onSave }: { inst: Institution; onClose: () => void; onSave: (p: Partial<Institution>) => void }) {
-  const [primary, setPrimary] = useState(inst.brand.primary);
-  const [secondary, setSecondary] = useState(inst.brand.secondary);
-  const [logo, setLogo] = useState(inst.logo);
-  return (
-    <Modal
-      open
-      wide
-      onClose={onClose}
-      title={`Branding · ${inst.name}`}
-      icon={Palette}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button icon={Check} onClick={() => onSave({ brand: { primary, secondary }, logo })}>
-            Save branding
-          </Button>
-        </>
-      }
-    >
-      <div className="grid gap-5 sm:grid-cols-2">
-        <div className="space-y-4">
-          <LogoField logo={logo} onChange={setLogo} />
-          <ColorField label="Primary colour" value={primary} onChange={setPrimary} />
-          <ColorField label="Accent colour" value={secondary} onChange={setSecondary} />
-          <p className="text-xs text-muted">Only Diamond Attendance can change an institution&apos;s branding. Admins see it read-only.</p>
-        </div>
-        <BrandPreview name={inst.name} type={inst.type} initials={inst.initials} logo={logo} primary={primary} secondary={secondary} />
-      </div>
-    </Modal>
-  );
-}
-
 /* ───────────────────────── Onboarding wizard ───────────────────────── */
 
-const STEPS = ["Details", "Branding", "Scanners", "Admin"] as const;
+const STEPS = ["Details", "Branding", "School PCs"] as const;
 
-function genPassword() {
-  const chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  return Array.from({ length: 10 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
-}
-
-function OnboardWizard({ open, onClose, onCreate, taken }: { open: boolean; onClose: () => void; onCreate: (i: Institution) => void; taken: string[] }) {
+function OnboardWizard({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const blank = {
     name: "",
+    slug: "",
+    slugEdited: false,
     type: "school" as InstitutionType,
-    location: "",
+    city: "",
+    contact_person: "",
     phone: "",
     email: "",
     primary: "#1642a8",
     secondary: "#06b6d4",
     logo: undefined as string | undefined,
-    scanners: [{ name: "Main Gate", location: "Front entrance" }],
-    adminName: "",
-    adminEmail: "",
+    pcs: [{ label: "Admin office PC", location: "" }],
   };
   const [step, setStep] = useState(0);
   const [f, setF] = useState(blank);
-  const [done, setDone] = useState<{ inst: Institution; password: string } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState<{ name: string; codes: { label: string; code: string; expires_at: string }[] } | null>(null);
 
-  const initials = f.name
-    .split(/\s+/)
-    .filter((w) => w && !/^(of|the|and|&)$/i.test(w))
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 3)
-    .toUpperCase();
+  const initials = useMemo(
+    () =>
+      f.name
+        .split(/\s+/)
+        .filter((w) => w && !/^(of|the|and|&)$/i.test(w))
+        .map((w) => w[0])
+        .join("")
+        .slice(0, 3)
+        .toUpperCase(),
+    [f.name],
+  );
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
+  const slug = f.slugEdited ? f.slug : slugify(f.name);
 
   const valid = [
-    f.name.trim().length > 2 && f.location.trim() && /^(\+233\s?\d[\d\s]{7,}|0\d{9})$/.test(f.phone.trim()) && /\S+@\S+\.\S+/.test(f.email),
-    /^#[0-9a-f]{6}$/i.test(f.primary) && /^#[0-9a-f]{6}$/i.test(f.secondary),
-    f.scanners.length > 0 && f.scanners.every((s) => s.name.trim()),
-    f.adminName.trim() && /\S+@\S+\.\S+/.test(f.adminEmail),
+    f.name.trim().length > 2 && /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(slug) && f.city.trim() && (!f.email.trim() || /\S+@\S+\.\S+/.test(f.email)),
+    /^#[0-9a-f]{6}$/i.test(f.primary) && /^#[0-9a-f]{6}$/i.test(f.secondary) && (!f.logo || f.logo.length <= MAX_LOGO_BYTES),
+    f.pcs.length > 0 && f.pcs.every((p) => p.label.trim().length >= 2),
   ][step];
 
   function close() {
@@ -343,16 +785,36 @@ function OnboardWizard({ open, onClose, onCreate, taken }: { open: boolean; onCl
       setStep(0);
       setF(blank);
       setDone(null);
-      setCopied(false);
+      setErr("");
     }, 300);
   }
 
-  function create() {
-    let id = f.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    while (taken.includes(id)) id += "-2";
-    const inst: Institution = { id, name: f.name.trim(), type: f.type, location: f.location.trim(), initials: initials || "NEW", logo: f.logo, brand: { primary: f.primary, secondary: f.secondary }, contact: { phone: f.phone.trim(), email: f.email.trim() }, active: true };
-    onCreate(inst);
-    setDone({ inst, password: genPassword() });
+  async function create() {
+    setBusy(true);
+    setErr("");
+    try {
+      const inst = await api<{ id: string }>("/platform/institutions", {
+        method: "POST",
+        body: {
+          name: f.name.trim(), slug, type: apiType(f.type), city: f.city.trim() || undefined,
+          contact_person: f.contact_person.trim() || undefined, phone: f.phone.trim() || undefined, email: f.email.trim() || undefined,
+        },
+      });
+      await api(`/platform/institutions/${inst.id}/branding`, { method: "PATCH", body: { primary_color: f.primary, secondary_color: f.secondary, ...(f.logo ? { logo_url: f.logo } : {}) } });
+      const codes = [];
+      for (const p of f.pcs) {
+        const r = await api<{ code: string; expires_at: string }>(`/platform/institutions/${inst.id}/sites`, {
+          method: "POST",
+          body: { label: p.label.trim(), location: p.location.trim() || undefined },
+        });
+        codes.push({ label: p.label.trim(), code: r.code, expires_at: r.expires_at });
+      }
+      setDone({ name: f.name.trim(), codes });
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
   }
 
   return (
@@ -377,8 +839,8 @@ function OnboardWizard({ open, onClose, onCreate, taken }: { open: boolean; onCl
                 Next <ArrowRight className="h-4 w-4" />
               </Button>
             ) : (
-              <Button disabled={!valid} icon={Check} onClick={create}>
-                Create institution
+              <Button disabled={!valid || busy} icon={Check} onClick={create}>
+                {busy ? "Creating…" : "Create institution"}
               </Button>
             )}
           </>
@@ -403,115 +865,73 @@ function OnboardWizard({ open, onClose, onCreate, taken }: { open: boolean; onCl
         <motion.div key={done ? "done" : step} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.18 }}>
           {done ? (
             <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <InstitutionMark inst={done.inst} size={48} />
-                <div>
-                  <p className="font-display text-lg font-bold text-heading">{done.inst.name}</p>
-                  <p className="text-xs text-muted">Now listed on the sign-in page under {done.inst.type === "school" ? "Schools" : "Organisations"}.</p>
-                </div>
-              </div>
-              <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
-                <p className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
-                  <KeyRound className="h-4 w-4" /> Admin sign-in, shown once
-                </p>
-                <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-                  <dt className="text-muted">Admin ID</dt>
-                  <dd className="font-mono text-heading">{f.adminEmail}</dd>
-                  <dt className="text-muted">Temporary password</dt>
-                  <dd className="flex items-center gap-2 font-mono font-bold text-heading">
-                    {done.password}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(`${f.adminEmail} / ${done.password}`);
-                        setCopied(true);
-                      }}
-                      className="rounded-md p-1 text-muted hover:bg-white/60 hover:text-heading dark:hover:bg-white/10"
-                      aria-label="Copy"
-                    >
-                      {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    </button>
-                  </dd>
-                </dl>
-                <p className="mt-3 text-xs text-amber-800 dark:text-amber-200/80">Hand this to {f.adminName} in person or by phone. They&apos;ll choose their own password at first sign-in.</p>
-              </div>
-              <p className="text-xs text-muted">
-                Next: install the sync agent on the school&apos;s PC and pair {f.scanners.length} scanner{f.scanners.length > 1 ? "s" : ""}. They&apos;ll show under Scanners & agents once they check in.
+              <p className="text-sm text-body">
+                <strong className="text-heading">{done.name}</strong> is on DiamondAttendance. Next, on each school PC: copy the DiamondAttendance-Setup folder over, double-click <span className="font-mono">Setup.cmd</span>, and type its code when asked.
               </p>
+              {done.codes.map((c) => (
+                <CodeBox key={c.code} code={c.code} expires={c.expires_at} label={c.label} />
+              ))}
+              <p className="text-xs text-muted">Each PC appears under School PCs as soon as it is set up. School admin sign-ins come in the next release.</p>
             </div>
           ) : step === 0 ? (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                {(
-                  [
-                    ["school", "School", GraduationCap, "Students, parents and staff"],
-                    ["organisation", "Organisation", Briefcase, "Staff only"],
-                  ] as const
-                ).map(([v, l, I, d]) => (
-                  <button key={v} type="button" onClick={() => set("type", v)} className={cn("flex items-start gap-3 rounded-xl border p-3 text-left transition-colors", f.type === v ? "border-[color:var(--brand-fg)] bg-[color:var(--brand-fg)]/5 ring-2 ring-[color:var(--brand-fg)]/20" : "border-line hover:bg-subtle")}>
-                    <I className="mt-0.5 h-5 w-5 text-[color:var(--brand-fg)]" />
-                    <span>
-                      <span className="block text-sm font-semibold text-heading">{l}</span>
-                      <span className="text-xs text-muted">{d}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <TypePicker value={f.type} onChange={(t) => set("type", t)} />
               <Field label="Name">
                 <input className={fieldClass} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={f.type === "school" ? "e.g. Bright Future Academy" : "e.g. Kumasi Logistics Ltd"} />
               </Field>
+              <Field label="Short name for links" hint="Lowercase letters, numbers and dashes. Can't be changed later.">
+                <input
+                  className={cn(fieldClass, "font-mono")}
+                  value={slug}
+                  onChange={(e) => setF((s) => ({ ...s, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""), slugEdited: true }))}
+                />
+              </Field>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Town / city">
-                  <input className={fieldClass} value={f.location} onChange={(e) => set("location", e.target.value)} placeholder="e.g. Kumasi" />
+                  <input className={fieldClass} value={f.city} onChange={(e) => set("city", e.target.value)} placeholder="e.g. Kumasi" />
+                </Field>
+                <Field label="Contact person">
+                  <input className={fieldClass} value={f.contact_person} onChange={(e) => set("contact_person", e.target.value)} placeholder="e.g. Ama Mensah" />
                 </Field>
                 <Field label="Contact phone" hint="Shown to parents and staff">
                   <input className={fieldClass} value={f.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+233 24 000 0000" />
                 </Field>
+                <Field label="Contact email">
+                  <input className={fieldClass} type="email" value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="office@school.com" />
+                </Field>
               </div>
-              <Field label="Contact email">
-                <input className={fieldClass} type="email" value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="office@school.com" />
-              </Field>
             </div>
           ) : step === 1 ? (
             <div className="grid gap-5 sm:grid-cols-2">
               <div className="space-y-4">
                 <LogoField logo={f.logo} onChange={(v) => set("logo", v)} />
+                {f.logo && f.logo.length > MAX_LOGO_BYTES && <p className="text-xs text-rose-600">That logo is too large. Use an image under about 200 KB.</p>}
                 <ColorField label="Primary colour" value={f.primary} onChange={(v) => set("primary", v)} />
                 <ColorField label="Accent colour" value={f.secondary} onChange={(v) => set("secondary", v)} />
               </div>
               <BrandPreview name={f.name} type={f.type} initials={initials} logo={f.logo} primary={f.primary} secondary={f.secondary} />
             </div>
-          ) : step === 2 ? (
+          ) : (
             <div className="space-y-3">
-              <p className="text-sm text-muted">Name each scanner the way staff will recognise it. Serial numbers are picked up when the sync agent pairs them.</p>
-              {f.scanners.map((s, i) => (
+              <p className="text-sm text-muted">The PC (or PCs) where ZKTime runs and the scanner is connected. Say where each one is. You&apos;ll get a setup code for each.</p>
+              {f.pcs.map((p, i) => (
                 <div key={i} className="flex items-end gap-2">
-                  <Fingerprint className="mb-3 h-4 w-4 shrink-0 text-faint" />
-                  <Field label={i === 0 ? "Scanner name" : ""}>
-                    <input className={fieldClass} value={s.name} onChange={(e) => set("scanners", f.scanners.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                  <Cpu className="mb-3 h-4 w-4 shrink-0 text-faint" />
+                  <Field label={i === 0 ? "Name" : ""}>
+                    <input className={fieldClass} value={p.label} onChange={(e) => set("pcs", f.pcs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
                   </Field>
-                  <Field label={i === 0 ? "Where" : ""}>
-                    <input className={fieldClass} value={s.location} onChange={(e) => set("scanners", f.scanners.map((x, j) => (j === i ? { ...x, location: e.target.value } : x)))} />
+                  <Field label={i === 0 ? "Where it is" : ""}>
+                    <input className={fieldClass} value={p.location} placeholder="e.g. Admin block, beside the main gate" onChange={(e) => set("pcs", f.pcs.map((x, j) => (j === i ? { ...x, location: e.target.value } : x)))} />
                   </Field>
-                  <button type="button" disabled={f.scanners.length === 1} onClick={() => set("scanners", f.scanners.filter((_, j) => j !== i))} className="mb-1.5 rounded-lg p-2 text-faint hover:bg-subtle hover:text-rose-600 disabled:opacity-30" aria-label="Remove scanner">
+                  <button type="button" disabled={f.pcs.length === 1} onClick={() => set("pcs", f.pcs.filter((_, j) => j !== i))} className="mb-1.5 rounded-lg p-2 text-faint hover:bg-subtle hover:text-rose-600 disabled:opacity-30" aria-label="Remove PC">
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               ))}
-              <Button size="sm" variant="secondary" icon={Plus} onClick={() => set("scanners", [...f.scanners, { name: "", location: "" }])}>
-                Add scanner
+              <Button size="sm" variant="secondary" icon={Plus} onClick={() => set("pcs", [...f.pcs, { label: "", location: "" }])}>
+                Add another PC
               </Button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <p className="text-sm text-muted">The first admin account. They&apos;ll add everyone else from their dashboard.</p>
-              <Field label="Admin's full name">
-                <input className={fieldClass} value={f.adminName} onChange={(e) => set("adminName", e.target.value)} placeholder="e.g. Ama Mensah" />
-              </Field>
-              <Field label="Admin's email" hint="Used as their sign-in ID">
-                <input className={fieldClass} type="email" value={f.adminEmail} onChange={(e) => set("adminEmail", e.target.value)} placeholder="admin@school.com" />
-              </Field>
-              <p className="rounded-xl bg-card-muted px-3 py-2.5 text-xs text-muted ring-1 ring-line">A temporary password is generated on the next screen and shown only once.</p>
+              {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err}</p>}
             </div>
           )}
         </motion.div>
@@ -519,3 +939,4 @@ function OnboardWizard({ open, onClose, onCreate, taken }: { open: boolean; onCl
     </Modal>
   );
 }
+

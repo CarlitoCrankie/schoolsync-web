@@ -5,7 +5,8 @@ import { ArrowRight, Phone } from "lucide-react";
 import { Aurora } from "@/components/backgrounds/Aurora";
 import { LiveScanCard } from "@/components/marketing/LiveScanCard";
 import { icons } from "@/components/marketing/icons";
-import { contact, highlights } from "@/content/site";
+import { highlights } from "@/content/site";
+import { useContact } from "./ContactContext";
 import { cn } from "@/lib/utils";
 
 const ease = [0.22, 1, 0.36, 1] as const;
@@ -17,6 +18,7 @@ const toneClass: Record<string, string> = {
 };
 
 export function Hero() {
+  const contact = useContact();
   return (
     <section className="relative -mt-16 overflow-hidden pt-28 pb-20 lg:pt-36" aria-labelledby="hero-title">
       <Aurora />
