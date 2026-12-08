@@ -1,630 +1,400 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { motion } from "motion/react";
-import {
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
-  Eye,
-  Fingerprint,
-  KeyRound,
-  Phone,
-  PhoneOff,
-  Search,
-  Upload,
-  UserMinus,
-  UserPlus,
-  UserRoundCheck,
-  Users,
-} from "lucide-react";
-import { Avatar, Button, EmptyState, Field, Modal, PageHeader, Panel, Pill, Segmented, StatCard, StatusPill, fieldClass, useToast } from "@/components/app/ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Check, Fingerprint, Pencil, Plus, RotateCcw, Search, Trash2, UserMinus, Users } from "lucide-react";
+import { Button, EmptyState, Field, Modal, PageHeader, Panel, PanelHeader, Pill, Segmented, fieldClass, useToast } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
-import { historyFor, tally, type Person, type PersonType } from "@/features/demo/data";
-import { fmtDate, fmtTime } from "@/lib/format";
-import { downloadCsv, useQueryParam } from "@/lib/useQuery";
+import { ApiError, ago, api, fullName, type Person, type ScannerSync } from "@/features/school/api";
+import { useQueryParam } from "@/lib/useQuery";
 import { cn } from "@/lib/utils";
 
-type Filter = "all" | "missing" | "unenrolled" | "nologin" | "inactive";
+type Tab = "all" | "student" | "staff" | "needs" | "removed";
+
+const MISSING: Record<string, string> = { class: "Class", parent_contact: "Parent contact", role: "Role" };
 
 export default function PeoplePage() {
-  const { inst, people, setPeople, nouns, dayKey } = useAdmin();
+  const { nouns, now, refresh } = useAdmin();
   const toast = useToast();
-  const school = inst.type === "school";
-  const [tab, setTab] = useState<PersonType>(school ? "student" : "staff");
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [sync, setSync] = useState<ScannerSync | null>(null);
+  const [err, setErr] = useState("");
+  const [tab, setTab] = useState<Tab>("all");
   const [q, setQ] = useState("");
   const [group, setGroup] = useState("all");
-  const [filter, setFilter] = useState<Filter>("all");
-  const [page, setPage] = useState(1);
-  const [size, setSize] = useState(10);
-  const [view, setView] = useState<Person | null>(null);
-  const [reset, setReset] = useState<Person | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [deactivate, setDeactivate] = useState<Person | null>(null);
-
-  const qFilter = useQueryParam("filter");
-  const qAdd = useQueryParam("add");
+  const [editing, setEditing] = useState<Person | null>(null);
+  const [removing, setRemoving] = useState<Person | null>(null);
+  const filter = useQueryParam("filter");
   useEffect(() => {
-    if (qFilter === "missing" || qFilter === "unenrolled") setFilter(qFilter);
-    if (qAdd) setAdding(true);
-  }, [qFilter, qAdd]);
+    if (filter === "needs") setTab("needs");
+  }, [filter]);
 
-  const ofType = people.filter((p) => p.type === tab);
-  const groups = [...new Set(ofType.map((p) => p.group))].sort();
-  const list = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    return ofType.filter((p) => {
-      if (filter === "inactive" ? p.status !== "inactive" : p.status !== "active") return false;
-      if (filter === "missing" && p.guardian?.phone) return false;
-      if (filter === "missing" && p.type !== "student") return false;
-      if (filter === "unenrolled" && p.enrolled) return false;
-      if (filter === "nologin" && p.hasLogin) return false;
-      if (group !== "all" && p.group !== group) return false;
-      return !term || `${p.name} ${p.code} ${p.group} ${p.guardian?.name ?? ""} ${p.guardian?.phone ?? ""} ${p.title ?? ""}`.toLowerCase().includes(term);
-    });
-  }, [ofType, q, group, filter]);
+  const load = useCallback(async () => {
+    try {
+      const [p, s] = await Promise.all([api<Person[]>("/school/people"), api<ScannerSync>("/school/scanner-sync")]);
+      setPeople(p);
+      setSync(s);
+      setErr("");
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const after = async (msg: string) => {
+    toast(msg);
+    await Promise.all([load(), refresh()]);
+  };
 
-  useEffect(() => setPage(1), [q, group, filter, tab, size]);
-  const pages = Math.max(1, Math.ceil(list.length / size));
-  const shown = list.slice((page - 1) * size, page * size);
+  const list = people ?? [];
+  const active = list.filter((p) => p.status === "active");
+  const groups = useMemo(() => [...new Set(active.map((p) => p.grade_class).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, "en", { numeric: true })), [active]);
+  const needs = active.filter((p) => p.missing.length);
+  const shown = list.filter((p) => {
+    if (tab === "removed" ? p.status !== "removed" : p.status !== "active") return false;
+    if (tab === "student" || tab === "staff") if (p.person_type !== tab) return false;
+    if (tab === "needs" && !p.missing.length) return false;
+    if (group !== "all" && p.grade_class !== group) return false;
+    const hay = `${fullName(p)} ${p.unique_code} ${p.badge ?? ""} ${p.grade_class ?? ""} ${p.guardians.map((g) => `${g.name} ${g.phone ?? ""}`).join(" ")}`.toLowerCase();
+    return hay.includes(q.trim().toLowerCase());
+  });
+  const answers = (sync?.still_on_scanner.length ?? 0) + (sync?.missing_from_scanner.length ?? 0);
 
-  const active = people.filter((p) => p.status === "active");
-  const students = active.filter((p) => p.type === "student");
-  const missing = students.filter((p) => !p.guardian?.phone).length;
-  const enrolledPct = Math.round((active.filter((p) => p.enrolled).length / Math.max(1, active.length)) * 1000) / 10;
-  const noLogin = active.filter((p) => !p.hasLogin).length;
-
-  const chips: { key: Filter; label: string; count?: number; tone?: string }[] = [
-    { key: "all", label: "All active" },
-    ...(tab === "student" ? [{ key: "missing" as Filter, label: "Missing parent phone", count: missing, tone: "rose" }] : []),
-    { key: "unenrolled", label: "Not on scanner", count: ofType.filter((p) => p.status === "active" && !p.enrolled).length },
-    { key: "nologin", label: "No sign-in yet", count: ofType.filter((p) => p.status === "active" && !p.hasLogin).length },
-    { key: "inactive", label: "Deactivated", count: ofType.filter((p) => p.status === "inactive").length },
-  ];
+  async function act(fn: () => Promise<unknown>, msg: string) {
+    try {
+      await fn();
+      await after(msg);
+    } catch (e) {
+      toast((e as Error).message, "warning");
+    }
+  }
 
   return (
     <div>
       <PageHeader
         eyebrow="People"
-        title="People directory"
-        sub={school ? "Students, their parents and staff. Add people, fix contact details and reset sign-in passwords." : "Everyone who signs in at your scanners. Add people, update details and reset sign-in passwords."}
-        actions={
-          <>
-            <Link href="/admin/import">
-              <Button variant="secondary" icon={Upload}>
-                Import
-              </Button>
-            </Link>
-            <Button
-              variant="secondary"
-              icon={Download}
-              onClick={() => {
-                downloadCsv(`${inst.id}-${tab}s.csv`, [
-                  ["ID", "Name", nouns.group, ...(tab === "student" ? ["Parent", "Relation", "Parent phone"] : ["Title", "Phone", "Email"]), "On scanner", "Status"],
-                  ...list.map((p) => [p.code, p.name, p.group, ...(tab === "student" ? [p.guardian?.name, p.guardian?.relation, p.guardian?.phone] : [p.title, p.phone, p.email]), p.enrolled ? "Yes" : "No", p.status]),
-                ]);
-                toast(`Exported ${list.length} records`);
-              }}
-            >
-              Export CSV
-            </Button>
-            <Button icon={UserPlus} onClick={() => setAdding(true)}>
-              Add person
-            </Button>
-          </>
-        }
+        title="People"
+        sub="Everyone registered on your scanner. New people appear here automatically when they're added in ZKTime; fill in their class and parent contacts."
       />
+      {err && <p className="mb-4 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{err}</p>}
 
-      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard index={0} label="Active people" value={active.length} icon={Users} sub={school ? `${students.length} students · ${active.length - students.length} staff` : "Staff"} />
-        <StatCard index={1} label="On a scanner" value={`${enrolledPct}%`} icon={Fingerprint} tone="emerald" sub="Fingerprint or face registered" />
-        {school ? (
-          <StatCard index={2} label="Missing parent phone" value={missing} icon={PhoneOff} tone="rose" valueClass={missing ? "text-rose-600 dark:text-rose-400" : undefined} sub="No arrival SMS for these" />
-        ) : (
-          <StatCard index={2} label="Departments" value={new Set(active.map((p) => p.group)).size} icon={Users} tone="sky" sub="Across the organisation" />
-        )}
-        <StatCard index={3} label="No sign-in yet" value={noLogin} icon={KeyRound} tone="amber" sub="Issue them a password" />
-      </div>
+      {sync && answers > 0 && (
+        <Panel className="mb-6 border-amber-300 dark:border-amber-500/30">
+          <PanelHeader title="The scanner and this list disagree" sub="Answer once; nothing is deleted without your say-so." right={<Fingerprint className="h-4 w-4 text-amber-500" />} />
+          <ul className="divide-y divide-line">
+            {sync.still_on_scanner.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+                <span>
+                  <strong className="text-heading">{fullName(p)}</strong> was removed here but is still on the scanner (badge {p.badge}).
+                </span>
+                <span className="flex gap-2">
+                  <Button size="sm" variant="danger" onClick={() => act(() => api(`/school/people/${p.id}/still-on-scanner`, { method: "POST", body: { remove: true } }), "They'll be removed from the scanner within a few minutes")}>
+                    Remove from scanner
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => act(() => api(`/school/people/${p.id}/still-on-scanner`, { method: "POST", body: { remove: false } }), "Left on the scanner; their scans are ignored")}>
+                    Leave it
+                  </Button>
+                </span>
+              </li>
+            ))}
+            {sync.missing_from_scanner.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+                <span>
+                  <strong className="text-heading">{fullName(p)}</strong> is no longer on the scanner (badge {p.badge}). Remove them here too?
+                </span>
+                <span className="flex gap-2">
+                  <Button size="sm" variant="danger" onClick={() => act(() => api(`/school/people/${p.id}/missing-from-scanner`, { method: "POST", body: { remove: true } }), "Removed")}>
+                    Remove here
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => act(() => api(`/school/people/${p.id}/missing-from-scanner`, { method: "POST", body: { remove: false } }), "Kept")}>
+                    Keep them
+                  </Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
 
       <Panel>
-        <div className="flex flex-col gap-3 border-b border-line p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {school ? (
-              <Segmented
-                layoutId="people-tab"
-                value={tab}
-                onChange={(v) => {
-                  setTab(v);
-                  setGroup("all");
-                  if (v === "staff" && filter === "missing") setFilter("all");
-                }}
-                options={[
-                  { value: "student", label: `Students (${people.filter((p) => p.type === "student" && p.status === "active").length})` },
-                  { value: "staff", label: `Staff (${people.filter((p) => p.type === "staff" && p.status === "active").length})` },
-                ]}
-              />
-            ) : (
-              <p className="font-display text-sm font-bold text-heading">Staff</p>
-            )}
-            <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
-              <select value={group} onChange={(e) => setGroup(e.target.value)} className={cn(fieldClass, "w-auto py-2 text-xs")} aria-label={nouns.group}>
-                <option value="all">All {tab === "student" ? "classes" : "departments"}</option>
-                {groups.map((g) => (
-                  <option key={g}>{g}</option>
-                ))}
-              </select>
-              <div className="relative w-full sm:w-72">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tab === "student" ? "Search name, ID, parent or phone…" : "Search name, ID or title…"} className={cn(fieldClass, "py-2 pl-9 text-xs")} />
-              </div>
-            </div>
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-4">
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, ID, badge, parent…" className={cn(fieldClass, "py-2 pl-9")} />
           </div>
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-            {chips.map((c) => (
-              <button
-                key={c.key}
-                type="button"
-                onClick={() => setFilter(c.key)}
-                className={cn(
-                  "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors",
-                  filter === c.key ? "text-white" : c.tone === "rose" ? "bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300" : "bg-subtle text-body hover:bg-subtle-hover",
-                )}
-                style={filter === c.key ? { background: "var(--brand-strong)" } : undefined}
-              >
-                {c.label}
-                {c.count !== undefined && <span className="font-mono opacity-80">{c.count}</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-line bg-card-muted font-mono text-[10.5px] uppercase tracking-wider text-muted">
-                <th className="px-4 py-3 font-semibold">Name & ID</th>
-                <th className="px-4 py-3 font-semibold">{tab === "student" ? "Class" : "Department"}</th>
-                <th className="px-4 py-3 font-semibold">{tab === "student" ? "Parent / guardian" : "Contact"}</th>
-                <th className="px-4 py-3 text-center font-semibold">Scanner</th>
-                <th className="px-4 py-3 text-center font-semibold">Sign-in</th>
-                <th className="px-4 py-3 text-right font-semibold">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {shown.map((p, i) => (
-                <motion.tr key={p.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.02 }} className="transition-colors hover:bg-card-muted">
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <Avatar initials={p.initials} />
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-heading">{p.name}</p>
-                        <p className="font-mono text-[11px] text-[color:var(--brand-fg)]">{p.code}</p>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <p className="font-medium text-heading">{p.group}</p>
-                    {p.title && <p className="text-[11px] text-muted">{p.title}</p>}
-                  </td>
-                  <td className="px-4 py-3">
-                    {p.type === "student" ? (
-                      p.guardian?.phone ? (
-                        <>
-                          <p className="font-medium text-heading">
-                            {p.guardian.name} <span className="text-muted">({p.guardian.relation})</span>
-                          </p>
-                          <p className="flex items-center gap-1 font-mono text-[11px] text-muted">
-                            <Phone className="h-3 w-3" /> {p.guardian.phone}
-                          </p>
-                        </>
-                      ) : (
-                        <Pill tone="rose">
-                          <PhoneOff className="h-3 w-3" /> No parent phone
-                        </Pill>
-                      )
-                    ) : (
-                      <>
-                        <p className="font-mono text-[11.5px] text-heading">{p.phone}</p>
-                        <p className="truncate text-[11px] text-muted">{p.email}</p>
-                      </>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-center">{p.enrolled ? <Pill tone="emerald"><CheckCircle2 className="h-3 w-3" /> Registered</Pill> : <Pill tone="amber">Not yet</Pill>}</td>
-                  <td className="px-4 py-3 text-center">{p.status === "inactive" ? <Pill>Deactivated</Pill> : p.hasLogin ? <Pill tone="sky">Active</Pill> : <Pill tone="amber">Not issued</Pill>}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex justify-end gap-1">
-                      <IconBtn label="View" icon={Eye} onClick={() => setView(p)} />
-                      {p.status === "active" && <IconBtn label="Reset password" icon={KeyRound} onClick={() => setReset(p)} />}
-                      <IconBtn label={p.status === "active" ? "Deactivate" : "Reactivate"} icon={p.status === "active" ? UserMinus : UserRoundCheck} onClick={() => setDeactivate(p)} />
-                    </div>
-                  </td>
-                </motion.tr>
-              ))}
-            </tbody>
-          </table>
-          {shown.length === 0 && <EmptyState icon={Search} title="No one matches" body="Try a different search or filter." />}
-        </div>
-
-        <div className="flex flex-col items-center justify-between gap-3 border-t border-line px-4 py-3 text-xs text-muted sm:flex-row">
-          <div className="flex items-center gap-2">
-            Show
-            <select value={size} onChange={(e) => setSize(Number(e.target.value))} className="rounded-lg border border-line bg-card px-2 py-1 text-xs text-heading">
-              {[10, 25, 50].map((n) => (
-                <option key={n}>{n}</option>
+          {groups.length > 0 && (
+            <select value={group} onChange={(e) => setGroup(e.target.value)} className={cn(fieldClass, "w-auto py-2")}>
+              <option value="all">All {nouns.groups.toLowerCase()}</option>
+              {groups.map((g) => (
+                <option key={g}>{g}</option>
               ))}
             </select>
-            of <strong className="text-heading">{list.length}</strong>
-          </div>
-          <div className="flex items-center gap-1">
-            <button type="button" disabled={page === 1} onClick={() => setPage((p) => p - 1)} className="rounded-lg border border-line p-1.5 disabled:opacity-40" aria-label="Previous page">
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-            <span className="px-2 font-mono">
-              {page} / {pages}
-            </span>
-            <button type="button" disabled={page === pages} onClick={() => setPage((p) => p + 1)} className="rounded-lg border border-line p-1.5 disabled:opacity-40" aria-label="Next page">
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          )}
+          <Segmented
+            layoutId="people-tab"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "all", label: `All (${active.length})` },
+              { value: "student", label: nouns.students },
+              { value: "staff", label: nouns.staff },
+              { value: "needs", label: `Needs details${needs.length ? ` (${needs.length})` : ""}` },
+              { value: "removed", label: "Removed" },
+            ]}
+          />
         </div>
+        {!people ? (
+          <EmptyState icon={Users} title="Loading…" />
+        ) : shown.length === 0 ? (
+          <EmptyState
+            icon={tab === "needs" ? Check : Users}
+            title={tab === "needs" ? "Everyone has their details" : list.length ? "No one matches" : "No one yet"}
+            body={list.length ? undefined : "People appear here a minute or two after they're registered in ZKTime on the school PC."}
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
+                  <th className="px-5 py-2.5 font-semibold">Name</th>
+                  <th className="px-3 py-2.5 font-semibold">ID · badge</th>
+                  <th className="px-3 py-2.5 font-semibold">{nouns.group} / role</th>
+                  <th className="px-3 py-2.5 font-semibold">Parent / guardian</th>
+                  <th className="px-5 py-2.5 text-right font-semibold"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {shown.map((p) => (
+                  <tr key={p.id} className="hover:bg-subtle/60">
+                    <td className="px-5 py-2.5">
+                      <p className="font-semibold text-heading">{fullName(p)}</p>
+                      <p className="text-xs text-muted">
+                        {p.person_type === "student" ? nouns.student.replace(/^./, (c) => c.toUpperCase()) : "Staff"}
+                        {p.source === "scanner" && ` · from scanner ${ago(p.created_at, now.getTime())}`}
+                      </p>
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-xs text-body">
+                      {p.unique_code}
+                      <span className="block text-faint">{p.badge ? `badge ${p.badge}` : "no badge"}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs">{(p.person_type === "student" ? p.grade_class : p.title) || <Pill tone="amber">Missing</Pill>}</td>
+                    <td className="px-3 py-2.5 text-xs">
+                      {p.person_type === "staff" ? (
+                        <span className="text-faint">—</span>
+                      ) : p.guardians.length ? (
+                        <>
+                          <span className="text-heading">{p.guardians[0].name}</span>
+                          <span className="block font-mono text-muted">{p.guardians[0].phone ?? p.guardians[0].email}</span>
+                        </>
+                      ) : (
+                        <Pill tone="amber">Missing</Pill>
+                      )}
+                    </td>
+                    <td className="px-5 py-2.5 text-right">
+                      {p.status === "removed" ? (
+                        <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => act(() => api(`/school/people/${p.id}/restore`, { method: "POST", body: {} }), `${fullName(p)} restored`)}>
+                          Restore
+                        </Button>
+                      ) : (
+                        <span className="flex justify-end gap-1.5">
+                          {p.missing.length > 0 && (
+                            <span className="hidden items-center text-[11px] text-amber-600 lg:flex">
+                              <AlertTriangle className="mr-1 h-3 w-3" />
+                              {p.missing.map((m) => MISSING[m]).join(", ")}
+                            </span>
+                          )}
+                          <Button size="sm" variant={p.missing.length ? "primary" : "secondary"} icon={Pencil} onClick={() => setEditing(p)}>
+                            {p.missing.length ? "Complete" : "Edit"}
+                          </Button>
+                          <Button size="sm" variant="ghost" icon={UserMinus} onClick={() => setRemoving(p)} aria-label="Remove" />
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Panel>
 
-      <PersonModal person={view} onClose={() => setView(null)} dayKey={dayKey} />
-      <ResetModal person={reset} onClose={() => setReset(null)} onIssued={(p) => setPeople((all) => all.map((x) => (x.id === p.id ? { ...x, hasLogin: true } : x)))} />
-      <AddModal
-        open={adding}
-        onClose={() => setAdding(false)}
-        type={tab}
-        onAdd={(p) => {
-          setPeople((all) => [p, ...all]);
-          setFilter("all");
-          setQ("");
-          toast(`${p.name} added. Register them at a scanner next.`);
-        }}
-      />
-      <Modal
-        open={!!deactivate}
-        onClose={() => setDeactivate(null)}
-        title={deactivate?.status === "active" ? "Deactivate person?" : "Reactivate person?"}
-        icon={deactivate?.status === "active" ? UserMinus : UserRoundCheck}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDeactivate(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant={deactivate?.status === "active" ? "danger" : "primary"}
-              onClick={() => {
-                if (!deactivate) return;
-                setPeople((all) => all.map((x) => (x.id === deactivate.id ? { ...x, status: x.status === "active" ? "inactive" : "active" } : x)));
-                toast(`${deactivate.name} ${deactivate.status === "active" ? "deactivated" : "reactivated"}`, "info");
-                setDeactivate(null);
-              }}
-            >
-              {deactivate?.status === "active" ? "Deactivate" : "Reactivate"}
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm text-body">
-          {deactivate?.status === "active"
-            ? `${deactivate?.name} will stop appearing in today's register and can no longer sign in. Their attendance history is kept, and you can reactivate them at any time.`
-            : `${deactivate?.name} will appear in the register again and can sign in.`}
-        </p>
-      </Modal>
-    </div>
-  );
-}
-
-function IconBtn({ label, icon: Icon, onClick }: { label: string; icon: typeof Eye; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} title={label} aria-label={label} className="rounded-lg p-1.5 text-faint transition-colors hover:bg-subtle hover:text-[color:var(--brand-fg)]">
-      <Icon className="h-4 w-4" />
-    </button>
-  );
-}
-
-function PersonModal({ person, onClose, dayKey }: { person: Person | null; onClose: () => void; dayKey: string }) {
-  const { inst } = useAdmin();
-  const hist = person ? historyFor(inst, person, dayKey, 28).filter((r) => r.status !== "no_school") : [];
-  const t = tally(hist);
-  return (
-    <Modal open={!!person} onClose={onClose} title="Person details" icon={Eye} wide>
-      {person && (
-        <div className="space-y-5">
-          <div className="flex items-center gap-4">
-            <Avatar initials={person.initials} size={56} />
-            <div>
-              <p className="font-display text-lg font-bold text-heading">{person.name}</p>
-              <p className="font-mono text-xs text-[color:var(--brand-fg)]">
-                {person.code} · {person.group}
-                {person.title ? ` · ${person.title}` : ""}
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-            {[
-              ["Attendance (4 wks)", `${t.rate}%`],
-              ["Late", t.late],
-              ["Absent", t.absent],
-              ["Scanner", person.enrolled ? "Registered" : "Not yet"],
-            ].map(([k, v]) => (
-              <div key={String(k)} className="rounded-xl bg-card-muted p-3">
-                <p className="text-muted">{k}</p>
-                <p className="mt-0.5 font-display text-lg font-bold text-heading">{v}</p>
-              </div>
-            ))}
-          </div>
-          <div className="grid gap-3 text-xs sm:grid-cols-2">
-            {person.type === "student" ? (
-              <>
-                <Info label="Parent / guardian" value={`${person.guardian?.name ?? "—"} (${person.guardian?.relation ?? "—"})`} />
-                <Info label="Parent phone (SMS)" value={person.guardian?.phone ?? "Missing"} mono />
-              </>
-            ) : (
-              <>
-                <Info label="Phone" value={person.phone ?? "—"} mono />
-                <Info label="Email" value={person.email ?? "—"} />
-              </>
-            )}
-          </div>
-          <div>
-            <p className="mb-2 text-xs font-semibold text-heading">Recent days</p>
-            <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
-              {hist.slice(0, 6).map((r) => (
-                <div key={r.date} className="flex items-center justify-between px-3.5 py-2.5 text-xs">
-                  <span className="text-heading">{fmtDate(r.date)}</span>
-                  <span className="font-mono text-muted">
-                    {fmtTime(r.in)} → {fmtTime(r.out)}
-                  </span>
-                  <StatusPill status={r.status} />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+      {editing && <EditPerson person={editing} groups={groups} onClose={() => setEditing(null)} onSaved={(m) => { setEditing(null); void after(m); }} />}
+      {removing && (
+        <RemovePerson
+          person={removing}
+          onClose={() => setRemoving(null)}
+          onDone={(m) => {
+            setRemoving(null);
+            void after(m);
+          }}
+        />
       )}
-    </Modal>
-  );
-}
-
-function Info({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="rounded-xl border border-line p-3">
-      <p className="text-muted">{label}</p>
-      <p className={cn("mt-0.5 font-semibold text-heading", mono && "font-mono")}>{value}</p>
     </div>
   );
 }
 
-function makePassword() {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const arr = new Uint32Array(8);
-  crypto.getRandomValues(arr);
-  return Array.from(arr, (n) => chars[n % chars.length]).join("").replace(/(.{4})/, "$1-");
-}
+type G = { name: string; phone: string; email: string; relationship: string };
 
-function ResetModal({ person, onClose, onIssued }: { person: Person | null; onClose: () => void; onIssued: (p: Person) => void }) {
-  const toast = useToast();
-  const [pw, setPw] = useState("");
-  const [sms, setSms] = useState(true);
-  const [force, setForce] = useState(true);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (person) {
-      setPw(makePassword());
-      setCopied(false);
-      setSms(!!(person.type === "student" ? person.guardian?.phone : person.phone));
+function EditPerson({ person, groups, onClose, onSaved }: { person: Person; groups: string[]; onClose: () => void; onSaved: (msg: string) => void }) {
+  const { nouns } = useAdmin();
+  const [f, setF] = useState({
+    first_name: person.first_name, last_name: person.last_name, person_type: person.person_type, unique_code: person.unique_code,
+    grade_class: person.grade_class ?? "", title: person.title ?? "",
+  });
+  const [gs, setGs] = useState<G[]>(person.guardians.length ? person.guardians.map((g) => ({ name: g.name, phone: g.phone ?? "", email: g.email ?? "", relationship: g.relationship })) : [{ name: "", phone: "", email: "", relationship: "Mother" }]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((s) => ({ ...s, [k]: e.target.value }));
+  const setG = (i: number, k: keyof G, v: string) => setGs((l) => l.map((g, j) => (j === i ? { ...g, [k]: v } : g)));
+
+  async function save() {
+    setBusy(true);
+    setErr("");
+    try {
+      await api(`/school/people/${person.id}`, {
+        method: "PATCH",
+        body: {
+          first_name: f.first_name.trim(), last_name: f.last_name.trim(), person_type: f.person_type, unique_code: f.unique_code.trim(),
+          grade_class: f.person_type === "student" ? f.grade_class.trim() || null : null, title: f.title.trim() || null,
+        },
+      });
+      if (f.person_type === "student") {
+        const list = gs.filter((g) => g.name.trim() || g.phone.trim() || g.email.trim());
+        await api(`/school/people/${person.id}/guardians`, { method: "PUT", body: { guardians: list.map((g) => ({ name: g.name.trim() || null, phone: g.phone.trim() || null, email: g.email.trim() || null, relationship: g.relationship.trim() || null })) } });
+      }
+      onSaved(`${f.first_name} ${f.last_name} saved`);
+    } catch (e) {
+      const ex = e as ApiError;
+      setErr(ex.index !== undefined ? `Parent ${ex.index + 1}: ${ex.message}` : ex.message);
+      setBusy(false);
     }
-  }, [person]);
-  if (!person) return <Modal open={false} onClose={onClose} title="">{null}</Modal>;
-  const parent = person.type === "student";
-  const phone = parent ? person.guardian?.phone : person.phone;
+  }
 
   return (
     <Modal
-      open={!!person}
+      open
+      wide
       onClose={onClose}
-      title={parent ? "Parent sign-in password" : "Staff sign-in password"}
-      icon={KeyRound}
+      title={person.missing.length ? `Complete ${fullName(person)}` : `Edit ${fullName(person)}`}
+      icon={Pencil}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            icon={KeyRound}
-            onClick={() => {
-              onIssued(person);
-              toast(sms && phone ? `Password set and sent by SMS to ${phone}` : "Password set. Share it with them directly.");
-              onClose();
-            }}
-          >
-            Set password
+          <Button icon={Check} disabled={busy || !f.first_name.trim() || !f.unique_code.trim()} onClick={save}>
+            {busy ? "Saving…" : "Save"}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <div className="rounded-xl bg-card-muted p-4">
-          <p className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-[color:var(--brand-fg)]">{parent ? "For the parent of" : "For"}</p>
-          <p className="mt-1 font-display text-base font-bold text-heading">{person.name}</p>
-          <p className="font-mono text-xs text-muted">
-            {person.code} · {person.group}
-          </p>
-          {parent && (
-            <p className="mt-2 border-t border-line pt-2 text-xs text-body">
-              Signs in with student ID <strong className="font-mono">{person.code}</strong>
-              {person.guardian ? ` · ${person.guardian.name}` : ""}
-            </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="First name(s)">
+            <input className={fieldClass} value={f.first_name} onChange={set("first_name")} />
+          </Field>
+          <Field label="Surname">
+            <input className={fieldClass} value={f.last_name} onChange={set("last_name")} />
+          </Field>
+          <Field label="Type">
+            <select className={fieldClass} value={f.person_type} onChange={set("person_type")}>
+              <option value="student">{nouns.student.replace(/^./, (c) => c.toUpperCase())}</option>
+              <option value="staff">Staff</option>
+            </select>
+          </Field>
+          <Field label={f.person_type === "student" ? `${nouns.student.replace(/^./, (c) => c.toUpperCase())} ID` : "Staff ID"} hint={person.badge ? `Scanner badge ${person.badge}` : undefined}>
+            <input className={cn(fieldClass, "font-mono")} value={f.unique_code} onChange={set("unique_code")} />
+          </Field>
+          {f.person_type === "student" ? (
+            <Field label={nouns.group}>
+              <input className={fieldClass} list="groups" value={f.grade_class} onChange={set("grade_class")} placeholder="e.g. JHS 1A" />
+              <datalist id="groups">
+                {groups.map((g) => (
+                  <option key={g} value={g} />
+                ))}
+              </datalist>
+            </Field>
+          ) : (
+            <Field label="Role">
+              <input className={fieldClass} value={f.title} onChange={set("title")} placeholder="e.g. Class teacher, Security" />
+            </Field>
           )}
         </div>
-        <div>
-          <p className="mb-1.5 text-xs font-semibold text-body">New password</p>
-          <div className="flex items-center justify-between rounded-xl border border-line bg-card px-4 py-3">
-            <span className="font-mono text-lg font-bold tracking-wider text-heading">{pw}</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={copied ? CheckCircle2 : Copy}
-              onClick={() => {
-                navigator.clipboard?.writeText(pw);
-                setCopied(true);
-              }}
-            >
-              {copied ? "Copied" : "Copy"}
-            </Button>
+
+        {f.person_type === "student" && (
+          <div className="space-y-3">
+            <p className="text-[12px] font-semibold text-body">Parents / guardians <span className="font-normal text-muted">(messages go to the first one)</span></p>
+            {gs.map((g, i) => (
+              <div key={i} className="grid gap-2 rounded-xl border border-line bg-card-muted p-3 sm:grid-cols-[1.2fr_0.8fr_1fr_1.2fr_auto]">
+                <input className={fieldClass} value={g.name} onChange={(e) => setG(i, "name", e.target.value)} placeholder="Name" />
+                <input className={fieldClass} value={g.relationship} onChange={(e) => setG(i, "relationship", e.target.value)} placeholder="Mother" />
+                <input className={cn(fieldClass, "font-mono")} type="tel" value={g.phone} onChange={(e) => setG(i, "phone", e.target.value)} placeholder="024 000 0000" />
+                <input className={fieldClass} type="email" value={g.email} onChange={(e) => setG(i, "email", e.target.value)} placeholder="Email (optional)" />
+                <button type="button" onClick={() => setGs((l) => l.filter((_, j) => j !== i))} className="rounded-lg p-2 text-faint hover:bg-subtle hover:text-rose-600" aria-label="Remove parent">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+            {gs.length < 3 && (
+              <Button size="sm" variant="secondary" icon={Plus} onClick={() => setGs((l) => [...l, { name: "", phone: "", email: "", relationship: "Father" }])}>
+                Add another parent
+              </Button>
+            )}
+            <p className="text-[11.5px] text-muted">A parent already on file for a brother or sister (same phone or email) is linked, not duplicated.</p>
           </div>
-          <p className="mt-1.5 text-[11.5px] text-muted">Shown once. After you close this window it can&apos;t be viewed again, only reset.</p>
-        </div>
-        <label className={cn("flex items-start gap-2.5 rounded-xl border border-line p-3", !phone && "opacity-50")}>
-          <input type="checkbox" disabled={!phone} checked={sms && !!phone} onChange={(e) => setSms(e.target.checked)} className="mt-0.5 h-4 w-4" style={{ accentColor: "var(--brand-strong)" }} />
-          <span className="text-xs">
-            <span className="block font-semibold text-heading">Send it by SMS</span>
-            <span className="font-mono text-muted">{phone ?? "No phone number on file"}</span>
-          </span>
-        </label>
-        {parent ? (
-          <p className="rounded-xl bg-subtle px-3.5 py-3 text-[11.5px] text-body">Parents can&apos;t change this password themselves. They contact the school if they need it reset.</p>
-        ) : (
-          <label className="flex items-start gap-2.5 rounded-xl border border-line p-3">
-            <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} className="mt-0.5 h-4 w-4" style={{ accentColor: "var(--brand-strong)" }} />
-            <span className="text-xs">
-              <span className="block font-semibold text-heading">Ask them to choose their own password at first sign-in</span>
-              <span className="text-muted">Recommended</span>
+        )}
+        {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+function RemovePerson({ person, onClose, onDone }: { person: Person; onClose: () => void; onDone: (msg: string) => void }) {
+  const [fromScanner, setFromScanner] = useState(!!person.badge);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Remove ${fullName(person)}?`}
+      icon={UserMinus}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await api<{ commands: number }>(`/school/people/${person.id}/remove`, { method: "POST", body: { from_scanner: fromScanner } });
+                onDone(r.commands ? `${fullName(person)} removed; the school PC will delete their badge within a few minutes` : `${fullName(person)} removed`);
+              } catch (e) {
+                setErr((e as Error).message);
+                setBusy(false);
+              }
+            }}
+          >
+            Remove
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm text-body">
+        <p>They leave every list and their parents get no more messages. Their past attendance is kept, and you can restore them from the Removed tab.</p>
+        {person.badge && (
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line p-3">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={fromScanner} onChange={(e) => setFromScanner(e.target.checked)} />
+            <span>
+              <strong className="text-heading">Also remove them from the scanner</strong>
+              <span className="block text-xs text-muted">The school PC deletes badge {person.badge} from ZKTime (a backup is kept on the PC).</span>
             </span>
           </label>
         )}
-      </div>
-    </Modal>
-  );
-}
-
-function AddModal({ open, onClose, type: initial, onAdd }: { open: boolean; onClose: () => void; type: PersonType; onAdd: (p: Person) => void }) {
-  const { inst, people } = useAdmin();
-  const school = inst.type === "school";
-  const [type, setType] = useState<PersonType>(initial);
-  const [form, setForm] = useState({ first: "", last: "", group: "", title: "", gName: "", gRel: "Mother", gPhone: "", phone: "", email: "" });
-  useEffect(() => {
-    if (open) {
-      setType(school ? initial : "staff");
-      setForm({ first: "", last: "", group: "", title: "", gName: "", gRel: "Mother", gPhone: "", phone: "", email: "" });
-    }
-  }, [open, initial, school]);
-  const groups = [...new Set(people.filter((p) => p.type === type).map((p) => p.group))].sort();
-  const count = people.filter((p) => p.type === type).length + 1;
-  const code = type === "student" ? `${inst.initials}-${new Date().getFullYear()}-${String(count).padStart(4, "0")}` : `${school ? "STF" : "EMP"}-${String(count).padStart(3, "0")}`;
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const valid = form.first && form.last && form.group && (type === "staff" || form.gName);
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Add person"
-      icon={UserPlus}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!valid}
-            onClick={() => {
-              onAdd({
-                id: `${inst.id}-new-${Date.now()}`,
-                code,
-                name: `${form.first} ${form.last}`,
-                initials: (form.first[0] + form.last[0]).toUpperCase(),
-                type,
-                group: form.group,
-                title: type === "staff" ? form.title || undefined : undefined,
-                guardian: type === "student" ? { name: form.gName, relation: form.gRel, phone: form.gPhone || undefined } : undefined,
-                phone: type === "staff" ? form.phone || undefined : undefined,
-                email: type === "staff" ? form.email || undefined : undefined,
-                status: "active",
-                enrolled: false,
-                hasLogin: false,
-              });
-              onClose();
-            }}
-          >
-            Save person
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        {school && (
-          <Segmented
-            layoutId="add-type"
-            value={type}
-            onChange={setType}
-            options={[
-              { value: "student", label: "Student" },
-              { value: "staff", label: "Staff" },
-            ]}
-          />
-        )}
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="First name">
-            <input className={fieldClass} value={form.first} onChange={set("first")} placeholder="e.g. Kwame" />
-          </Field>
-          <Field label="Last name">
-            <input className={fieldClass} value={form.last} onChange={set("last")} placeholder="e.g. Mensah" />
-          </Field>
-          <Field label={type === "student" ? "Class" : "Department"}>
-            <input className={fieldClass} list="groups" value={form.group} onChange={set("group")} placeholder={type === "student" ? "e.g. JHS 2A" : "e.g. Teaching"} />
-            <datalist id="groups">
-              {groups.map((g) => (
-                <option key={g} value={g} />
-              ))}
-            </datalist>
-          </Field>
-          <Field label="ID (automatic)">
-            <input className={cn(fieldClass, "bg-card-muted font-mono text-[color:var(--brand-fg)]")} readOnly value={code} />
-          </Field>
-        </div>
-        {type === "student" ? (
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Parent / guardian name">
-              <input className={fieldClass} value={form.gName} onChange={set("gName")} placeholder="e.g. Akosua Mensah" />
-            </Field>
-            <Field label="Relation">
-              <select className={fieldClass} value={form.gRel} onChange={set("gRel")}>
-                {["Mother", "Father", "Guardian", "Aunt", "Uncle"].map((r) => (
-                  <option key={r}>{r}</option>
-                ))}
-              </select>
-            </Field>
-            <div className="col-span-2">
-              <Field label="Parent phone" hint="Arrival and absence SMS go to this number.">
-                <input className={fieldClass} value={form.gPhone} onChange={set("gPhone")} placeholder="+233 24 000 0000" type="tel" />
-              </Field>
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Job title">
-              <input className={fieldClass} value={form.title} onChange={set("title")} placeholder="e.g. Class Teacher" />
-            </Field>
-            <Field label="Phone">
-              <input className={fieldClass} value={form.phone} onChange={set("phone")} placeholder="+233 24 000 0000" type="tel" />
-            </Field>
-            <div className="col-span-2">
-              <Field label="Email (optional)">
-                <input className={fieldClass} value={form.email} onChange={set("email")} placeholder="name@example.com" type="email" />
-              </Field>
-            </div>
-          </div>
-        )}
-        <div className="flex items-start gap-2.5 rounded-xl bg-card-muted p-3 text-xs text-body">
-          <Fingerprint className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--brand-fg)]" />
-          Next, register their fingerprint or face at a scanner using this ID. Until then they won&apos;t be able to check in.
-        </div>
+        {err && <p className="text-xs text-rose-600">{err}</p>}
       </div>
     </Modal>
   );

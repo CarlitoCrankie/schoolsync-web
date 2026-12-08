@@ -1,438 +1,204 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import Link from "next/link";
-import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Check, CheckCircle2, Download, FileSpreadsheet, Fingerprint, PencilLine, SkipForward, TriangleAlert, Upload, Users } from "lucide-react";
-import { Button, PageHeader, Panel, Pill, Segmented, fieldClass, useToast } from "@/components/app/ui";
+import { useMemo, useState } from "react";
+import { AlertTriangle, Check, Download, FileSpreadsheet, Upload } from "lucide-react";
+import { Button, EmptyState, PageHeader, Panel, PanelHeader, Pill, fieldClass, useToast } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
-import type { Person, PersonType } from "@/features/demo/data";
-import { downloadCsv } from "@/lib/useQuery";
+import { api } from "@/features/school/api";
+import { readSheet } from "@/lib/sheet";
 import { cn } from "@/lib/utils";
 
-type Row = Record<string, string> & { _row: string };
-const COLS: Record<PersonType, { key: string; label: string; required: boolean }[]> = {
-  student: [
-    { key: "first_name", label: "First name", required: true },
-    { key: "last_name", label: "Last name", required: true },
-    { key: "class", label: "Class", required: true },
-    { key: "parent_name", label: "Parent name", required: true },
-    { key: "parent_relation", label: "Relation", required: false },
-    { key: "parent_phone", label: "Parent phone", required: true },
-  ],
-  staff: [
-    { key: "first_name", label: "First name", required: true },
-    { key: "last_name", label: "Last name", required: true },
-    { key: "department", label: "Department", required: true },
-    { key: "title", label: "Job title", required: false },
-    { key: "phone", label: "Phone", required: true },
-    { key: "email", label: "Email", required: false },
-  ],
-};
+type Target = "" | "badge" | "code" | "name" | "first_name" | "last_name" | "type" | "class" | "title" | "parent_name" | "parent_phone" | "parent_email" | "relationship";
+const TARGETS: { value: Target; label: string; guess: RegExp }[] = [
+  { value: "", label: "Ignore this column", guess: /^$/ },
+  { value: "badge", label: "Scanner badge number", guess: /^(badge|badge ?(no|number)|serial ?(no|number)?|s\/?n|no\.?|user ?id|enroll(ment)? ?(no|number)?)$/i },
+  { value: "code", label: "Student / staff ID", guess: /^(student ?id|staff ?id|admission ?(no|number)|id ?(no|number)?|code)$/i },
+  { value: "name", label: "Full name", guess: /^(full ?name|name|student ?name|pupil|child)$/i },
+  { value: "first_name", label: "First name", guess: /^(first ?name|given ?names?|other ?names?)$/i },
+  { value: "last_name", label: "Surname", guess: /^(last ?name|surname|family ?name)$/i },
+  { value: "type", label: "Student or staff", guess: /^(type|category)$/i },
+  { value: "class", label: "Class", guess: /^(class|grade|form|level|stream)$/i },
+  { value: "title", label: "Staff role", guess: /^(role|title|position|job)$/i },
+  { value: "parent_name", label: "Parent name", guess: /^(parent|guardian|parent ?name|guardian ?name|father|mother)$/i },
+  { value: "parent_phone", label: "Parent phone", guess: /(phone|mobile|tel|contact)/i },
+  { value: "parent_email", label: "Parent email", guess: /(e-?mail)/i },
+  { value: "relationship", label: "Relationship", guess: /^(relationship|relation)$/i },
+];
+type Result = { updated: number; not_found: number; errors: number; dry_run?: boolean; results: { row: number; status: "updated" | "not_found" | "error"; person?: string; message?: string }[] };
 
-const SAMPLE: Record<PersonType, string[][]> = {
-  student: [
-    ["Kwame", "Asante", "JHS 1A", "Yaw Asante", "Father", "+233 24 112 3344"],
-    ["Sandra", "Osei", "JHS 1A", "Mercy Osei", "Mother", "+233 20 445 6677"],
-    ["Emmanuel", "Mensah", "JHS 2B", "Kojo Mensah", "Father", "024 000"],
-    ["Fatima", "Bello", "JHS 1B", "Usman Bello", "Father", "+233 54 889 0012"],
-    ["Akua", "Owusu", "", "Grace Owusu", "Mother", "+233 27 301 4455"],
-    ["Selorm", "Agbeko", "JHS 3A", "Dzifa Agbeko", "Mother", "0244 512 908"],
-    ["Sandra", "Osei", "JHS 1A", "Mercy Osei", "Mother", "+233 20 445 6677"],
-    ["Nii", "Lartey", "Primary 6", "Naa Lartey", "Aunt", "+233 55 120 7788"],
-  ],
-  staff: [
-    ["Grace", "Osei", "Teaching", "Science Teacher", "+233 24 411 9022", "grace.osei@example.com"],
-    ["Marcus", "Mensah", "Teaching", "Mathematics Teacher", "+233 20 771 8830", ""],
-    ["Priscilla", "Darko", "Administration", "Front Desk", "", ""],
-    ["Daniel", "Opoku", "Security", "Security Officer", "+233 27 552 0199", ""],
-  ],
-};
-
-function parseCsv(text: string): string[][] {
-  const out: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) {
-      if (c === '"' && text[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (c === '"') q = false;
-      else cell += c;
-    } else if (c === '"') q = true;
-    else if (c === ",") {
-      row.push(cell);
-      cell = "";
-    } else if (c === "\n" || c === "\r") {
-      if (c === "\r" && text[i + 1] === "\n") i++;
-      row.push(cell);
-      out.push(row);
-      row = [];
-      cell = "";
-    } else cell += c;
-  }
-  if (cell || row.length) {
-    row.push(cell);
-    out.push(row);
-  }
-  return out.filter((r) => r.some((c) => c.trim()));
-}
-
-const normPhone = (p: string) => p.replace(/[\s-]/g, "");
-const validPhone = (p: string) => /^(\+233\d{9}|0\d{9})$/.test(normPhone(p));
-const validEmail = (e: string) => !e || /^\S+@\S+\.\S+$/.test(e);
+const TEMPLATE = "Badge,Student ID,Name,Class,Parent name,Parent phone,Parent email,Relationship\n1,STU001,Ama Mensah,JHS 1A,Yaw Mensah,024 123 4567,yaw@example.com,Father\n";
 
 export default function ImportPage() {
-  const { inst, people, setPeople } = useAdmin();
+  const { refresh } = useAdmin();
   const toast = useToast();
-  const school = inst.type === "school";
-  const [type, setType] = useState<PersonType>(school ? "student" : "staff");
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [fileName, setFileName] = useState("");
-  const [rows, setRows] = useState<Row[]>([]);
-  const [show, setShow] = useState<"all" | "valid" | "errors">("all");
-  const [sendSms, setSendSms] = useState(true);
-  const [imported, setImported] = useState(0);
-  const [drag, setDrag] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const cols = COLS[type];
+  const [file, setFile] = useState("");
+  const [rows, setRows] = useState<string[][] | null>(null);
+  const [headerRow, setHeaderRow] = useState(0);
+  const [map, setMap] = useState<Target[]>([]);
+  const [result, setResult] = useState<Result | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
 
-  const validate = (r: Row) => {
-    const errs: Record<string, string> = {};
-    for (const c of cols) if (c.required && !r[c.key]?.trim()) errs[c.key] = "Required";
-    const phoneKey = type === "student" ? "parent_phone" : "phone";
-    if (r[phoneKey]?.trim() && !validPhone(r[phoneKey])) errs[phoneKey] = "Use +233 XX XXX XXXX or 0XX XXX XXXX";
-    if (type === "staff" && !validEmail(r.email ?? "")) errs.email = "Not a valid email";
-    return errs;
-  };
-
-  const checked = useMemo(() => {
-    const seen = new Map<string, string>();
-    return rows.map((r) => {
-      const errs = validate(r);
-      const key = `${r.first_name}|${r.last_name}|${r.class ?? r.department}`.toLowerCase();
-      if (seen.has(key)) errs.first_name = `Duplicate of row ${seen.get(key)}`;
-      else seen.set(key, r._row);
-      return { r, errs };
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, type]);
-  const errorCount = checked.filter((c) => Object.keys(c.errs).length).length;
-  const validCount = checked.length - errorCount;
-  const visible = checked.filter((c) => (show === "all" ? true : show === "errors" ? Object.keys(c.errs).length : !Object.keys(c.errs).length));
-
-  function load(table: string[][], name: string) {
-    const header = table[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
-    const hasHeader = cols.every((c) => header.includes(c.key) || !c.required);
-    const body = hasHeader ? table.slice(1) : table;
-    const keys = hasHeader ? header : cols.map((c) => c.key);
-    setRows(body.map((cells, i) => ({ _row: String(i + 2), ...Object.fromEntries(keys.map((k, j) => [k, (cells[j] ?? "").trim()])) }) as Row));
-    setFileName(name);
-    setShow("all");
-    setStep(2);
-  }
-
-  async function onFile(f?: File | null) {
-    if (!f) return;
-    if (!/\.csv$/i.test(f.name)) {
-      toast("Please upload a .csv file (in Excel: File → Save As → CSV)", "warning");
-      return;
+  async function pick(f: File) {
+    setErr("");
+    setResult(null);
+    try {
+      const all = await readSheet(f);
+      if (!all.length) throw new Error("That file is empty.");
+      // the header is the first row (of the first 10) that has a name-like column
+      let h = all.slice(0, 10).findIndex((r) => r.some((c) => /name|surname/i.test(c)));
+      if (h < 0) h = 0;
+      setFile(f.name);
+      setRows(all);
+      setHeaderRow(h);
+      const used = new Set<Target>();
+      setMap(
+        all[h].map((c) => {
+          const t = TARGETS.find((x) => x.value && !used.has(x.value) && x.guess.test(c.trim()))?.value ?? "";
+          if (t) used.add(t);
+          return t;
+        }),
+      );
+    } catch (e) {
+      setErr((e as Error).message);
     }
-    load(parseCsv(await f.text()), f.name);
   }
 
-  function commit(includeErrors: boolean) {
-    const good = checked.filter((c) => includeErrors || !Object.keys(c.errs).length);
-    const base = people.filter((p) => p.type === type).length;
-    const year = new Date().getFullYear();
-    const newPeople: Person[] = good
-      .filter((c) => !Object.keys(c.errs).length)
-      .map(({ r }, i) => ({
-        id: `${inst.id}-imp-${Date.now()}-${i}`,
-        code: type === "student" ? `${inst.initials}-${year}-${String(base + i + 1).padStart(4, "0")}` : `${school ? "STF" : "EMP"}-${String(base + i + 1).padStart(3, "0")}`,
-        name: `${r.first_name} ${r.last_name}`,
-        initials: (r.first_name[0] + r.last_name[0]).toUpperCase(),
-        type,
-        group: r.class || r.department,
-        title: r.title || undefined,
-        guardian: type === "student" ? { name: r.parent_name, relation: r.parent_relation || "Guardian", phone: r.parent_phone } : undefined,
-        phone: type === "staff" ? r.phone : undefined,
-        email: type === "staff" ? r.email || undefined : undefined,
-        status: "active",
-        enrolled: false,
-        hasLogin: sendSms,
-      }));
-    setPeople((all) => [...newPeople, ...all]);
-    setImported(newPeople.length);
-    setStep(3);
-  }
+  const body = useMemo(() => {
+    if (!rows) return [];
+    return rows.slice(headerRow + 1).map((r) => {
+      const o: Record<string, string> = {};
+      map.forEach((t, i) => {
+        if (t && r[i]) o[t] = r[i];
+      });
+      if (o.type) o.type = /staff|teacher|employee/i.test(o.type) ? "staff" : "student";
+      return o;
+    }).filter((o) => Object.keys(o).length);
+  }, [rows, headerRow, map]);
+  const canMatch = map.includes("badge") || map.includes("code") || map.includes("name") || (map.includes("first_name") && map.includes("last_name"));
 
-  const stepsUi = [
-    { n: 1, title: "Upload file", sub: fileName || "CSV from Excel or Google Sheets" },
-    { n: 2, title: "Check & fix", sub: rows.length ? `${validCount} ready · ${errorCount} to fix` : "Validate every row" },
-    { n: 3, title: "Imported", sub: imported ? `${imported} people added` : "Then register at a scanner" },
-  ];
+  async function send(dryRun: boolean) {
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await api<Result>("/school/people/import", { method: "POST", body: { rows: body, dry_run: dryRun } });
+      setResult(r);
+      if (!dryRun) {
+        toast(`${r.updated} people updated`);
+        await refresh();
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
 
   return (
     <div>
       <PageHeader
-        eyebrow={`Import · Step ${step} of 3`}
-        title={`Import ${type === "student" ? "students & parents" : "staff"}`}
-        sub="Add many people at once, for example at the start of term. Every row is checked before anything is saved."
+        eyebrow="Import"
+        title="Import details"
+        sub="Fill in classes and parent contacts for many people at once from Excel or CSV. People themselves come from the scanner; this only completes their details."
         actions={
-          <Button
-            variant="secondary"
-            icon={Download}
-            onClick={() => downloadCsv(`${type}-import-template.csv`, [cols.map((c) => c.key), SAMPLE[type][0]])}
-          >
-            Download template
-          </Button>
+          <a href={`data:text/csv;charset=utf-8,${encodeURIComponent(TEMPLATE)}`} download="diamondattendance-details-template.csv">
+            <Button variant="secondary" icon={Download}>
+              Template
+            </Button>
+          </a>
         }
       />
 
-      {/* Stepper */}
-      <Panel className="mb-6 p-4">
-        <div className="grid gap-4 md:grid-cols-3">
-          {stepsUi.map((s) => {
-            const done = step > s.n;
-            const on = step === s.n;
-            return (
-              <div key={s.n} className={cn("flex items-center gap-3 transition-opacity", !done && !on && "opacity-50")}>
-                <motion.span
-                  animate={{ scale: on ? 1.05 : 1 }}
-                  className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-mono text-sm font-bold", done || on ? "text-white" : "bg-subtle text-muted")}
-                  style={done || on ? { background: "var(--brand-strong)", boxShadow: on ? "0 0 0 4px color-mix(in oklab, var(--brand-fg) 20%, transparent)" : undefined } : undefined}
-                >
-                  {done ? <Check className="h-4 w-4" /> : s.n}
-                </motion.span>
-                <div className="min-w-0">
-                  <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-muted">Step {s.n}</p>
-                  <p className="text-sm font-semibold text-heading">{s.title}</p>
-                  <p className="truncate text-[11px] text-muted">{s.sub}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+      <Panel className="mb-6">
+        <label className="flex cursor-pointer flex-col items-center justify-center gap-2 px-6 py-10 text-center hover:bg-subtle/40">
+          <FileSpreadsheet className="h-8 w-8 text-[color:var(--brand-fg)]" />
+          <span className="font-semibold text-heading">{file || "Choose an Excel or CSV file"}</span>
+          <span className="text-xs text-muted">Rows are matched to people by badge number, then student/staff ID, then exact name. Nothing is saved until you press Save.</span>
+          <input type="file" accept=".xlsx,.csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
+        </label>
       </Panel>
+      {err && <p className="mb-4 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{err}</p>}
 
-      <AnimatePresence mode="wait">
-        {step === 1 && (
-          <motion.div key="s1" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="space-y-4">
-            {school && (
-              <Segmented
-                layoutId="imp-type"
-                value={type}
-                onChange={setType}
-                options={[
-                  { value: "student", label: "Students & parents" },
-                  { value: "staff", label: "Staff" },
-                ]}
-              />
-            )}
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDrag(true);
-              }}
-              onDragLeave={() => setDrag(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDrag(false);
-                onFile(e.dataTransfer.files[0]);
-              }}
-              className={cn("relative flex flex-col items-center justify-center overflow-hidden rounded-2xl border-2 border-dashed bg-card px-6 py-14 text-center transition-colors", drag ? "border-[color:var(--brand-fg)] bg-card-muted" : "border-line-strong")}
-            >
-              <motion.span animate={{ y: drag ? -6 : [0, -5, 0] }} transition={drag ? {} : { duration: 3, repeat: Infinity }} className="flex h-16 w-16 items-center justify-center rounded-2xl text-white shadow-lg" style={{ background: "var(--brand-strong)" }}>
-                <Upload className="h-7 w-7" />
-              </motion.span>
-              <h3 className="mt-4 font-display text-lg font-bold text-heading">Drop your CSV file here</h3>
-              <p className="mt-1 max-w-md text-sm text-muted">
-                Columns: {cols.map((c) => c.label + (c.required ? "" : " (optional)")).join(", ")}. Download the template if you&apos;re not sure.
-              </p>
-              <div className="mt-5 flex flex-wrap justify-center gap-2">
-                <Button icon={FileSpreadsheet} onClick={() => input.current?.click()}>
-                  Choose file
-                </Button>
-                <Button variant="secondary" onClick={() => load([cols.map((c) => c.key), ...SAMPLE[type]], `sample-${type}s.csv`)}>
-                  Try with a sample file
-                </Button>
-              </div>
-              <input ref={input} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-            </div>
-          </motion.div>
-        )}
-
-        {step === 2 && (
-          <motion.div key="s2" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-3">
-              <Panel className="flex items-center gap-3 p-4 md:col-span-1">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-subtle text-[color:var(--brand-fg)]">
-                  <FileSpreadsheet className="h-5 w-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-heading">{fileName}</p>
-                  <p className="font-mono text-[11px] text-muted">{rows.length} rows</p>
-                </div>
-                <Button size="sm" variant="ghost" onClick={() => setStep(1)}>
-                  Replace
-                </Button>
-              </Panel>
-              <Panel className="flex items-center justify-between p-4">
-                <div>
-                  <p className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted">Ready</p>
-                  <p className="font-display text-3xl font-bold text-heading">
-                    {validCount}
-                    <span className="font-mono text-sm text-muted"> / {rows.length}</span>
-                  </p>
-                </div>
-                <CheckCircle2 className="h-8 w-8 text-emerald-500" />
-              </Panel>
-              <Panel className="flex items-center justify-between p-4">
-                <div>
-                  <p className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted">To fix</p>
-                  <p className={cn("font-display text-3xl font-bold", errorCount ? "text-rose-600 dark:text-rose-400" : "text-heading")}>{errorCount}</p>
-                </div>
-                <TriangleAlert className={cn("h-8 w-8", errorCount ? "text-rose-500" : "text-faint")} />
-              </Panel>
-            </div>
-
-            {errorCount > 0 && (
-              <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 sm:flex-row sm:items-center dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
-                <span className="flex items-center gap-2">
-                  <TriangleAlert className="h-4 w-4" /> {errorCount} row{errorCount > 1 ? "s need" : " needs"} fixing. Click a highlighted cell to edit it here.
-                </span>
-                <Button size="sm" variant="secondary" onClick={() => setShow("errors")}>
-                  Show only rows to fix
-                </Button>
-              </div>
-            )}
-
-            <Panel>
-              <div className="flex items-center gap-1.5 border-b border-line p-3">
-                {(["all", "valid", "errors"] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setShow(k)}
-                    className={cn("rounded-full px-3 py-1 text-xs font-semibold", show === k ? "text-white" : "text-body hover:bg-subtle")}
-                    style={show === k ? { background: "var(--brand-strong)" } : undefined}
-                  >
-                    {k === "all" ? `All (${rows.length})` : k === "valid" ? `Ready (${validCount})` : `To fix (${errorCount})`}
-                  </button>
+      {rows && (
+        <Panel className="mb-6">
+          <PanelHeader title="Match the columns" sub={`${body.length} rows. Check what each column holds.`} />
+          <div className="overflow-x-auto p-4">
+            <table className="text-xs">
+              <thead>
+                <tr>
+                  {rows[headerRow].map((h, i) => (
+                    <th key={i} className="min-w-[150px] px-2 pb-2 text-left align-bottom">
+                      <p className="mb-1 truncate font-semibold text-heading">{h || `Column ${i + 1}`}</p>
+                      <select
+                        className={cn(fieldClass, "py-1.5 text-xs")}
+                        value={map[i] ?? ""}
+                        onChange={(e) => {
+                          setResult(null);
+                          setMap((m) => m.map((x, j) => (j === i ? (e.target.value as Target) : x)));
+                        }}
+                      >
+                        {TARGETS.map((t) => (
+                          <option key={t.value} value={t.value}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="text-muted">
+                {rows.slice(headerRow + 1, headerRow + 4).map((r, i) => (
+                  <tr key={i}>
+                    {rows[headerRow].map((_, j) => (
+                      <td key={j} className="truncate px-2 py-1 font-mono">
+                        {r[j] ?? ""}
+                      </td>
+                    ))}
+                  </tr>
                 ))}
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-line bg-card-muted font-mono text-[10.5px] uppercase tracking-wider text-muted">
-                      <th className="px-3 py-2.5">Row</th>
-                      {cols.map((c) => (
-                        <th key={c.key} className="px-3 py-2.5">
-                          {c.label}
-                        </th>
-                      ))}
-                      <th className="px-3 py-2.5" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {visible.map(({ r, errs }) => {
-                      const bad = Object.keys(errs).length > 0;
-                      return (
-                        <tr key={r._row} className={cn(bad && "bg-rose-50/60 dark:bg-rose-500/5")}>
-                          <td className={cn("px-3 py-2 font-mono", bad ? "font-bold text-rose-600 dark:text-rose-400" : "text-muted")}>{r._row}</td>
-                          {cols.map((c) => (
-                            <td key={c.key} className="px-3 py-2 align-top">
-                              {errs[c.key] ? (
-                                <div>
-                                  <div className="relative">
-                                    <input
-                                      value={r[c.key] ?? ""}
-                                      onChange={(e) => setRows((all) => all.map((x) => (x._row === r._row ? { ...x, [c.key]: e.target.value } : x)))}
-                                      className={cn(fieldClass, "min-w-[140px] border-rose-400 py-1.5 pr-7 text-xs")}
-                                      placeholder={c.label}
-                                    />
-                                    <PencilLine className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-rose-400" />
-                                  </div>
-                                  <p className="mt-0.5 text-[10.5px] text-rose-600 dark:text-rose-400">{errs[c.key]}</p>
-                                </div>
-                              ) : (
-                                <span className={cn("text-heading", /phone/.test(c.key) && "font-mono")}>{r[c.key] || <span className="text-faint">—</span>}</span>
-                              )}
-                            </td>
-                          ))}
-                          <td className="px-3 py-2">{bad ? <Pill tone="rose">Fix</Pill> : <Pill tone="emerald"><Check className="h-3 w-3" /></Pill>}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Panel>
-
-            {type === "student" && (
-              <label className="flex items-start gap-3 rounded-2xl border border-line bg-card p-4">
-                <input type="checkbox" checked={sendSms} onChange={(e) => setSendSms(e.target.checked)} className="mt-0.5 h-4 w-4" style={{ accentColor: "var(--brand-strong)" }} />
-                <span className="text-sm">
-                  <span className="block font-semibold text-heading">Send each parent their sign-in details by SMS</span>
-                  <span className="text-muted">They sign in with the student ID and a one-time password. Parents can&apos;t change it; the school resets it if needed.</span>
-                </span>
-              </label>
-            )}
-
-            <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
-              <div className="flex gap-2">
-                <Button variant="secondary" icon={ArrowLeft} onClick={() => setStep(1)}>
-                  Back
-                </Button>
-                {errorCount > 0 && validCount > 0 && (
-                  <Button variant="ghost" icon={SkipForward} onClick={() => commit(false)}>
-                    Skip {errorCount} and import the rest
-                  </Button>
-                )}
-              </div>
-              <Button icon={Check} disabled={errorCount > 0 || !validCount} onClick={() => commit(false)}>
-                Import {validCount} {type === "student" ? "students" : "staff"}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-4">
+            <p className="text-xs text-muted">{canMatch ? "Preview first: it shows who each row matches." : "Pick which column holds the badge number, ID or name, so rows can be matched."}</p>
+            <div className="flex gap-2">
+              <Button variant="secondary" disabled={busy || !canMatch} onClick={() => send(true)}>
+                Preview
+              </Button>
+              <Button icon={Upload} disabled={busy || !canMatch || !result?.dry_run} onClick={() => send(false)}>
+                Save {result?.dry_run ? result.updated : ""} changes
               </Button>
             </div>
-          </motion.div>
-        )}
+          </div>
+        </Panel>
+      )}
 
-        {step === 3 && (
-          <motion.div key="s3" initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}>
-            <Panel className="flex flex-col items-center px-6 py-14 text-center">
-              <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 260, damping: 16 }} className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg">
-                <Check className="h-8 w-8" strokeWidth={3} />
-              </motion.span>
-              <h3 className="mt-5 font-display text-xl font-bold text-heading">{imported} people imported</h3>
-              <p className="mt-2 max-w-md text-sm text-muted">
-                {type === "student" && sendSms ? "Parents have been sent their sign-in details by SMS. " : ""}
-                Next, register each person&apos;s fingerprint or face at a scanner using their ID so they can check in.
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-2">
-                <Link href="/admin/people?filter=unenrolled">
-                  <Button icon={Fingerprint}>See who needs registering</Button>
-                </Link>
-                <Button
-                  variant="secondary"
-                  icon={Users}
-                  onClick={() => {
-                    setRows([]);
-                    setFileName("");
-                    setImported(0);
-                    setStep(1);
-                  }}
-                >
-                  Import another file
-                </Button>
-              </div>
-            </Panel>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {result && (
+        <Panel>
+          <PanelHeader
+            title={result.dry_run ? "Preview: nothing saved yet" : "Saved"}
+            sub={`${result.updated} ${result.dry_run ? "will be updated" : "updated"} · ${result.not_found} not matched · ${result.errors} with problems`}
+            right={result.dry_run ? <Pill tone="sky">Preview</Pill> : <Pill tone="emerald">Done</Pill>}
+          />
+          {result.results.filter((r) => r.status !== "updated").length === 0 ? (
+            <EmptyState icon={Check} title="Every row matched someone" />
+          ) : (
+            <ul className="max-h-[360px] divide-y divide-line overflow-y-auto text-sm">
+              {result.results
+                .filter((r) => r.status !== "updated")
+                .map((r) => (
+                  <li key={r.row} className="flex items-start gap-3 px-5 py-2.5">
+                    <AlertTriangle className={cn("mt-0.5 h-4 w-4 shrink-0", r.status === "error" ? "text-rose-500" : "text-amber-500")} />
+                    <span>
+                      <span className="font-mono text-xs text-muted">Row {r.row + headerRow + 1}</span> {r.person && <strong className="text-heading">{r.person}: </strong>}
+                      {r.message}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </Panel>
+      )}
     </div>
   );
 }

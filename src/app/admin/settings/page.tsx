@@ -1,161 +1,225 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "motion/react";
-import { Bell, Building2, Clock, Info, Lock, MessageSquareText, Palette, Save } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bell, Building2, Clock, Info, Lock, Save } from "lucide-react";
 import { Button, Field, PageHeader, Panel, PanelHeader, Segmented, fieldClass, useToast } from "@/components/app/ui";
-import { InstitutionMark } from "@/features/auth/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
-import { platformSupport } from "@/features/auth/data";
-import type { Rules } from "@/features/demo/data";
-import { fmtTime } from "@/lib/format";
+import { api, type Rule } from "@/features/school/api";
 import { cn } from "@/lib/utils";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+type Settings = {
+  institution: { name: string; type: string; city: string | null; phone: string | null; email: string | null; contact_person: string | null; sms_enabled: boolean; email_enabled: boolean };
+  settings: { notify_by_sms: boolean; notify_by_email: boolean; notify_events: string[]; min_scan_gap_minutes: number };
+  rules: (Rule & { applies_to: "student" | "staff" })[];
+};
 
 export default function SettingsPage() {
-  const { inst, settings, setSettings } = useAdmin();
+  const { inst, refresh } = useAdmin();
   const toast = useToast();
-  const school = inst.type === "school";
-  const [draft, setDraft] = useState(settings);
-  const [who, setWho] = useState<"student" | "staff">(school ? "student" : "staff");
-  const [contact, setContact] = useState(inst.contact);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(settings) || JSON.stringify(contact) !== JSON.stringify(inst.contact);
-  const rules = draft[who];
-  const setRule = (k: keyof Rules) => (e: React.ChangeEvent<HTMLInputElement>) => setDraft((d) => ({ ...d, [who]: { ...d[who], [k]: e.target.value } }));
+  const [s, setS] = useState<Settings | null>(null);
+  const [who, setWho] = useState<"student" | "staff">(inst.type === "school" ? "student" : "staff");
+  const [contact, setContact] = useState({ phone: "", email: "", contact_person: "" });
+  const [rules, setRules] = useState<Record<string, Rule>>({});
+  const [notify, setNotify] = useState<Settings["settings"] | null>(null);
+  const [err, setErr] = useState("");
+
+  const load = async () => {
+    const d = await api<Settings>("/school/settings");
+    setS(d);
+    setContact({ phone: d.institution.phone ?? "", email: d.institution.email ?? "", contact_person: d.institution.contact_person ?? "" });
+    setRules(Object.fromEntries(d.rules.map((r) => [r.applies_to, r])));
+    setNotify(d.settings);
+  };
+  useEffect(() => {
+    load().catch((e) => setErr(e.message));
+  }, []);
+
+  async function save(what: string, fn: () => Promise<unknown>) {
+    setErr("");
+    try {
+      await fn();
+      await load();
+      await refresh();
+      toast(`${what} saved`);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+
+  if (!s || !notify) return <PageHeader eyebrow="Settings" title="Settings" sub={err || "Loading…"} />;
+  const r = rules[who];
+  const setR = (k: keyof Rule, v: string | number[]) => setRules((m) => ({ ...m, [who]: { ...m[who], [k]: v } }));
+  const ev = (e: string) => notify.notify_events.includes(e);
+  const toggleEv = (e: string) => setNotify((n) => n && { ...n, notify_events: ev(e) ? n.notify_events.filter((x) => x !== e) : [...n.notify_events, e] });
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Settings"
-        title="Settings"
-        sub="Working hours, late and early-exit rules, parent SMS and contact details."
-        actions={
-          <Button
-            icon={Save}
-            disabled={!dirty}
-            onClick={() => {
-              setSettings(draft);
-              toast("Settings saved");
-            }}
-          >
-            Save changes
-          </Button>
-        }
-      />
+      <PageHeader eyebrow="Settings" title="Settings" sub="School times, parent messages and how parents reach you." />
+      {err && <p className="mb-4 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{err}</p>}
 
-      <div className="grid items-start gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          <Panel>
-            <PanelHeader title={<span className="flex items-center gap-2"><Clock className="h-4 w-4 text-[color:var(--brand-fg)]" /> Hours & rules</span>} sub="Used to work out on time, late, absent and left early" right={school ? <Segmented layoutId="rules-who" value={who} onChange={setWho} options={[{ value: "student", label: "Students" }, { value: "staff", label: "Staff" }]} /> : undefined} />
-            <div className="grid gap-4 p-5 sm:grid-cols-2">
-              <Field label="Day starts">
-                <input type="time" className={fieldClass} value={rules.start} onChange={setRule("start")} />
-              </Field>
-              <Field label="Late after" hint={`Check-ins after ${fmtTime(rules.late)} are marked late; no check-in by then counts as absent.`}>
-                <input type="time" className={fieldClass} value={rules.late} onChange={setRule("late")} />
-              </Field>
-              <Field label="Day ends">
-                <input type="time" className={fieldClass} value={rules.end} onChange={setRule("end")} />
-              </Field>
-              <Field label="Left early before" hint={`Check-outs before ${fmtTime(rules.earlyExit)} are marked left early.`}>
-                <input type="time" className={fieldClass} value={rules.earlyExit} onChange={setRule("earlyExit")} />
-              </Field>
-            </div>
-            <div className="border-t border-line px-5 py-4">
-              <p className="mb-2 text-[12px] font-semibold text-body">Working days</p>
-              <div className="flex flex-wrap gap-2">
-                {DAYS.map((d, i) => {
-                  const on = draft.workingDays.includes(i);
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setDraft((s) => ({ ...s, workingDays: on ? s.workingDays.filter((x) => x !== i) : [...s.workingDays, i].sort() }))}
-                      className={cn("w-12 rounded-xl py-2 text-xs font-semibold transition-colors", on ? "text-white" : "bg-subtle text-muted hover:text-heading")}
-                      style={on ? { background: "var(--brand-strong)" } : undefined}
-                    >
-                      {d}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </Panel>
-
-          {school && (
-            <Panel>
-              <PanelHeader title={<span className="flex items-center gap-2"><Bell className="h-4 w-4 text-[color:var(--brand-fg)]" /> Parent SMS</span>} sub="Sent automatically to each student's parent phone" />
-              <div className="divide-y divide-line">
-                {(
-                  [
-                    ["smsOnCheckIn", "When a student checks in", "Dear Parent, Kwesi has checked in at 7:42 AM. – " + inst.name],
-                    ["smsOnCheckOut", "When a student checks out", "Dear Parent, Kwesi has checked out at 2:45 PM. – " + inst.name],
-                    ["smsOnAbsent", "When a student is absent", `Dear Parent, Kwesi has not checked in today (cut-off ${fmtTime(draft.student.late)}). Please contact the school. – ${inst.name}`],
-                  ] as const
-                ).map(([k, label, preview]) => (
-                  <div key={k} className="flex items-start justify-between gap-4 px-5 py-4">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-heading">{label}</p>
-                      <p className="mt-1 flex items-start gap-1.5 rounded-lg bg-card-muted px-3 py-2 text-xs text-muted">
-                        <MessageSquareText className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {preview}
-                      </p>
-                    </div>
-                    <Toggle on={draft[k]} onChange={(v) => setDraft((d) => ({ ...d, [k]: v }))} />
-                  </div>
-                ))}
-              </div>
-            </Panel>
-          )}
-        </div>
-
-        <div className="space-y-6">
-          <Panel>
-            <PanelHeader title={<span className="flex items-center gap-2"><Building2 className="h-4 w-4 text-[color:var(--brand-fg)]" /> Contact details</span>} sub={`Shown to ${school ? "parents and staff" : "staff"} who need help`} />
-            <div className="space-y-4 p-5">
-              <Field label="Phone">
-                <input className={fieldClass} value={contact.phone} onChange={(e) => setContact((c) => ({ ...c, phone: e.target.value }))} />
-              </Field>
-              <Field label="Email">
-                <input className={fieldClass} value={contact.email} onChange={(e) => setContact((c) => ({ ...c, email: e.target.value }))} />
-              </Field>
-            </div>
-          </Panel>
-
-          <Panel>
-            <PanelHeader title={<span className="flex items-center gap-2"><Palette className="h-4 w-4 text-[color:var(--brand-fg)]" /> Branding</span>} right={<Lock className="h-4 w-4 text-faint" />} />
-            <div className="p-5">
-              <motion.div whileHover={{ scale: 1.01 }} className="overflow-hidden rounded-xl border border-line">
-                <div className="flex items-center gap-3 p-4 text-white" style={{ background: `linear-gradient(135deg, ${inst.brand.primary}, ${inst.brand.secondary})` }}>
-                  <InstitutionMark inst={inst} size={40} className="ring-white/40" />
-                  <div>
-                    <p className="font-display font-bold">{inst.name}</p>
-                    <p className="text-[11px] text-white/80">Preview of your portal header</p>
+      <div className="grid gap-6 xl:grid-cols-2">
+        <Panel>
+          <PanelHeader title="School times" sub="Used to decide who is late, absent or left early" right={<Clock className="h-4 w-4 text-faint" />} />
+          <div className="space-y-4 p-5">
+            {inst.type === "school" && (
+              <Segmented layoutId="rule-who" value={who} onChange={setWho} options={[{ value: "student", label: "Students" }, { value: "staff", label: "Staff" }]} />
+            )}
+            {r && (
+              <>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field label="Doors open">
+                    <input type="time" className={fieldClass} value={r.start_time} onChange={(e) => setR("start_time", e.target.value)} />
+                  </Field>
+                  <Field label="Late after">
+                    <input type="time" className={fieldClass} value={r.late_after} onChange={(e) => setR("late_after", e.target.value)} />
+                  </Field>
+                  <Field label="Closing time">
+                    <input type="time" className={fieldClass} value={r.end_time} onChange={(e) => setR("end_time", e.target.value)} />
+                  </Field>
+                  <Field label="Leaving before this is early">
+                    <input type="time" className={fieldClass} value={r.early_exit_before} onChange={(e) => setR("early_exit_before", e.target.value)} />
+                  </Field>
+                </div>
+                <div>
+                  <p className="mb-1.5 text-[12px] font-semibold text-body">School days</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DAYS.map((d, i) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setR("working_days", r.working_days.includes(i) ? r.working_days.filter((x) => x !== i) : [...r.working_days, i].sort())}
+                        className={cn("rounded-lg border px-3 py-1.5 text-xs font-semibold", r.working_days.includes(i) ? "border-[color:var(--brand-fg)] bg-[color:var(--brand-fg)]/10 text-heading" : "border-line text-muted")}
+                      >
+                        {d}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <div className="flex gap-2 bg-card p-3">
-                  {[inst.brand.primary, inst.brand.secondary].map((c) => (
-                    <span key={c} className="flex items-center gap-1.5 rounded-lg bg-subtle px-2 py-1 font-mono text-[11px] text-body">
-                      <span className="h-3 w-3 rounded" style={{ background: c }} /> {c}
-                    </span>
-                  ))}
-                </div>
-              </motion.div>
-              <p className="mt-3 flex items-start gap-1.5 text-xs text-muted">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> To change your logo or colours, contact Diamond Attendance on {platformSupport.phone}.
+                <Button icon={Save} onClick={() => save("School times", () => api(`/school/rules/${who}`, { method: "PATCH", body: r }))}>
+                  Save times
+                </Button>
+              </>
+            )}
+          </div>
+        </Panel>
+
+        <Panel>
+          <PanelHeader title="Parent messages" right={<Bell className="h-4 w-4 text-faint" />} />
+          <div className="space-y-4 p-5 text-sm">
+            <div className="space-y-2">
+              {(
+                [
+                  ["check_in", "When their child arrives"],
+                  ["check_out", "When their child leaves"],
+                  ["absent", "When their child hasn't arrived by the late time"],
+                ] as const
+              ).map(([k, l]) => (
+                <label key={k} className="flex cursor-pointer items-center gap-2.5">
+                  <input type="checkbox" className="h-4 w-4" checked={ev(k)} onChange={() => toggleEv(k)} />
+                  <span className="text-body">{l}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-4 border-t border-line pt-4">
+              <label className="flex cursor-pointer items-center gap-2.5">
+                <input type="checkbox" className="h-4 w-4" disabled={!s.institution.sms_enabled} checked={notify.notify_by_sms && s.institution.sms_enabled} onChange={(e) => setNotify({ ...notify, notify_by_sms: e.target.checked })} />
+                <span className="text-body">By SMS</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2.5">
+                <input type="checkbox" className="h-4 w-4" checked={notify.notify_by_email} onChange={(e) => setNotify({ ...notify, notify_by_email: e.target.checked })} />
+                <span className="text-body">By email</span>
+              </label>
+            </div>
+            {!s.institution.sms_enabled && (
+              <p className="flex items-start gap-1.5 text-xs text-muted">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> SMS isn&apos;t switched on for your school yet. Ask Diamond Attendance to turn it on.
               </p>
+            )}
+            <Button
+              icon={Save}
+              onClick={() =>
+                save("Message settings", () =>
+                  api("/school/settings", { method: "PATCH", body: { notify_events: notify.notify_events.filter((e) => e !== "credentials"), notify_by_sms: notify.notify_by_sms, notify_by_email: notify.notify_by_email } }),
+                )
+              }
+            >
+              Save message settings
+            </Button>
+          </div>
+        </Panel>
+
+        <Panel>
+          <PanelHeader title="How parents reach you" sub="Shown to parents and staff in their portal" right={<Building2 className="h-4 w-4 text-faint" />} />
+          <div className="grid gap-4 p-5 sm:grid-cols-2">
+            <Field label="School phone">
+              <input className={fieldClass} value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} placeholder="030 000 0000" />
+            </Field>
+            <Field label="School email">
+              <input className={fieldClass} type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} placeholder="office@school.edu.gh" />
+            </Field>
+            <Field label="Contact person">
+              <input className={fieldClass} value={contact.contact_person} onChange={(e) => setContact({ ...contact, contact_person: e.target.value })} />
+            </Field>
+            <div className="flex items-end">
+              <Button icon={Save} onClick={() => save("Contact details", () => api("/school/settings", { method: "PATCH", body: contact }))}>
+                Save contacts
+              </Button>
             </div>
-          </Panel>
-        </div>
+          </div>
+        </Panel>
+
+        <PasswordPanel />
       </div>
+      <p className="mt-6 flex items-center gap-1.5 text-xs text-muted">
+        <Info className="h-3.5 w-3.5" /> Your logo and colours are set by Diamond Attendance.
+      </p>
     </div>
   );
 }
 
-function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+function PasswordPanel() {
+  const toast = useToast();
+  const [cur, setCur] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [err, setErr] = useState("");
+  const ok = next.length >= 12 && next === again && cur;
   return (
-    <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)} className={cn("relative h-6 w-11 shrink-0 rounded-full transition-colors", on ? "" : "bg-line-strong")} style={on ? { background: "var(--brand-strong)" } : undefined}>
-      <motion.span layout className={cn("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow", on ? "right-0.5" : "left-0.5")} transition={{ type: "spring", stiffness: 500, damping: 32 }} />
-    </button>
+    <Panel>
+      <PanelHeader title="Your password" sub="Your sign-in still needs the code from your authenticator app" right={<Lock className="h-4 w-4 text-faint" />} />
+      <div className="grid gap-4 p-5 sm:grid-cols-3">
+        <Field label="Current password">
+          <input type="password" autoComplete="current-password" className={fieldClass} value={cur} onChange={(e) => setCur(e.target.value)} />
+        </Field>
+        <Field label="New password" hint="At least 12 characters">
+          <input type="password" autoComplete="new-password" className={fieldClass} value={next} onChange={(e) => setNext(e.target.value)} />
+        </Field>
+        <Field label="New password again">
+          <input type="password" autoComplete="new-password" className={fieldClass} value={again} onChange={(e) => setAgain(e.target.value)} />
+        </Field>
+        <div className="sm:col-span-3 flex items-center justify-between gap-3">
+          <p className="text-xs text-rose-600">{err || (again && next !== again ? "The new passwords differ." : "")}</p>
+          <Button
+            icon={Save}
+            disabled={!ok}
+            onClick={async () => {
+              setErr("");
+              try {
+                await api("/school/account/password", { method: "POST", body: { current: cur, next } });
+                setCur("");
+                setNext("");
+                setAgain("");
+                toast("Password changed");
+              } catch (e) {
+                setErr((e as Error).message);
+              }
+            }}
+          >
+            Change password
+          </Button>
+        </div>
+      </div>
+    </Panel>
   );
 }

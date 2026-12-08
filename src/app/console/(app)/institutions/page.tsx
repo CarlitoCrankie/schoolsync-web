@@ -161,7 +161,7 @@ export default function InstitutionsPage() {
 
 /* ───────────────────────── Manage one institution ───────────────────────── */
 
-type Tab = "details" | "pcs" | "branding" | "status";
+type Tab = "details" | "admins" | "pcs" | "branding" | "status";
 
 function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; sites: ApiSite[]; onClose: () => void; reload: () => Promise<void> }) {
   const [tab, setTab] = useState<Tab>("details");
@@ -184,6 +184,7 @@ function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; s
           onChange={setTab}
           options={[
             { value: "details", label: "Details" },
+            { value: "admins", label: "Admins" },
             { value: "pcs", label: `School PCs (${sites.length})` },
             { value: "branding", label: "Branding" },
             { value: "status", label: inst.status === "active" ? "Disable / delete" : "Enable / delete" },
@@ -191,6 +192,7 @@ function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; s
         />
       </div>
       {tab === "details" && <DetailsTab inst={inst} reload={reload} />}
+      {tab === "admins" && <AdminsTab inst={inst} />}
       {tab === "pcs" && <PcsTab inst={inst} sites={sites} reload={reload} />}
       {tab === "branding" && <BrandingTab inst={inst} reload={reload} />}
       {tab === "status" && <StatusTab inst={inst} reload={reload} onDeleted={onClose} />}
@@ -259,6 +261,154 @@ function DetailsTab({ inst, reload }: { inst: ApiInstitution; reload: () => Prom
           Save details
         </Button>
       </div>
+    </div>
+  );
+}
+
+type Admin = { id: string; name: string | null; email: string; status: "invited" | "active" | "disabled"; last_login_at: string | null; created_at: string; invite_expires_at: string | null };
+
+function InviteBox({ url, expires, who }: { url: string; expires: string; who: string }) {
+  const [copied, setCopied] = useState(false);
+  const wa = `https://wa.me/?text=${encodeURIComponent(`Your Diamond Attendance administrator account is ready. Open this link to set your password (it works once, for 7 days): ${url}`)}`;
+  return (
+    <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+      <p className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
+        <KeyRound className="h-4 w-4" /> Invite link for {who}, shown once
+      </p>
+      <p className="mt-2 break-all rounded-lg bg-white/70 px-2.5 py-2 font-mono text-[11.5px] text-heading dark:bg-black/20">{url}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={copied ? Check : Copy}
+          onClick={() => {
+            navigator.clipboard?.writeText(url);
+            setCopied(true);
+          }}
+        >
+          {copied ? "Copied" : "Copy link"}
+        </Button>
+        <a href={wa} target="_blank" rel="noreferrer">
+          <Button size="sm" variant="secondary">
+            Send on WhatsApp
+          </Button>
+        </a>
+      </div>
+      <p className="mt-2 text-xs text-amber-800 dark:text-amber-200/80">
+        Works once, until {new Date(expires).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}. Send it only to {who}: whoever opens it first sets the password.
+      </p>
+    </div>
+  );
+}
+
+function AdminsTab({ inst }: { inst: ApiInstitution }) {
+  const toast = useToast();
+  const { now } = useConsole();
+  const [admins, setAdmins] = useState<Admin[] | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [link, setLink] = useState<{ url: string; expires: string; who: string } | null>(null);
+  const [resend, setResend] = useState<Admin | null>(null);
+  const [err, setErr] = useState("");
+
+  const load = async () => setAdmins(await api<Admin[]>(`/platform/institutions/${inst.id}/admins`));
+  useEffect(() => {
+    load().catch((e) => setErr(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inst.id]);
+  async function run(fn: () => Promise<void>) {
+    setErr("");
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+  const pill = (a: Admin) =>
+    a.status === "active" ? <Pill tone="emerald">Active</Pill> : a.status === "invited" ? <Pill tone="sky">{a.invite_expires_at ? "Invited" : "Invite expired"}</Pill> : <Pill tone="slate">Disabled</Pill>;
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted">
+        School admins sign in at diamondattendance.com with their email, their own password and an authenticator app. You send them a one-time link; nobody else ever sees their password.
+      </p>
+      {link && <InviteBox url={link.url} expires={link.expires} who={link.who} />}
+      {admins?.length === 0 && <p className="rounded-xl bg-subtle/60 px-3 py-4 text-center text-sm text-muted">No admins yet.</p>}
+      {admins?.map((a) => (
+        <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-card-muted p-3">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 font-semibold text-heading">
+              {a.name ?? a.email} {pill(a)}
+            </p>
+            <p className="font-mono text-[11px] text-muted">
+              {a.email} · {a.last_login_at ? `last signed in ${ago(a.last_login_at, now.getTime())}` : "hasn't signed in yet"}
+            </p>
+          </div>
+          <div className="flex gap-1.5">
+            <Button size="sm" variant="secondary" icon={KeyRound} onClick={() => setResend(a)}>
+              New link
+            </Button>
+            {a.status === "disabled" ? (
+              <Button size="sm" variant="ghost" icon={Power} onClick={() => run(async () => { await api(`/platform/admins/${a.id}/enable`, { method: "POST", body: {} }); toast("Admin enabled"); })}>
+                Enable
+              </Button>
+            ) : (
+              <Button size="sm" variant="ghost" icon={Power} onClick={() => run(async () => { await api(`/platform/admins/${a.id}/disable`, { method: "POST", body: {} }); toast("Admin disabled", "warning"); })}>
+                Disable
+              </Button>
+            )}
+          </div>
+        </div>
+      ))}
+      <div className="grid gap-2 rounded-xl border border-dashed border-line-strong p-3 sm:grid-cols-[1fr_1.3fr_auto]">
+        <input className={fieldClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" />
+        <input className={fieldClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Their email (their sign-in)" />
+        <Button
+          icon={Plus}
+          disabled={name.trim().length < 2 || !/\S+@\S+\.\S+/.test(email)}
+          onClick={() =>
+            run(async () => {
+              const r = await api<{ invite_url: string; expires_at: string }>(`/platform/institutions/${inst.id}/admins`, { method: "POST", body: { name: name.trim(), email: email.trim() } });
+              setLink({ url: r.invite_url, expires: r.expires_at, who: name.trim() });
+              setName("");
+              setEmail("");
+            })
+          }
+        >
+          Add admin
+        </Button>
+      </div>
+      {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err === "admin_exists" ? "That email is already an admin here." : err}</p>}
+
+      <Modal
+        open={!!resend}
+        onClose={() => setResend(null)}
+        title="Send a new sign-in link?"
+        icon={KeyRound}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setResend(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() =>
+                run(async () => {
+                  const r = await api<{ invite_url: string; expires_at: string }>(`/platform/admins/${resend!.id}/invite`, { method: "POST", body: {} });
+                  setLink({ url: r.invite_url, expires: r.expires_at, who: resend!.name ?? resend!.email });
+                  setResend(null);
+                })
+              }
+            >
+              Make a new link
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-body">
+          For an admin who forgot their password or lost their phone. Their current password and authenticator stop working straight away and they&apos;re signed out; the new link lets them set both again.
+        </p>
+      </Modal>
     </div>
   );
 }

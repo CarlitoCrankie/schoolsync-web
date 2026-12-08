@@ -1,109 +1,80 @@
 "use client";
 
-import { motion } from "motion/react";
-import { Activity, Cpu, Fingerprint, LifeBuoy, MapPin, Phone, ScanLine, Wifi, WifiOff } from "lucide-react";
-import { PageHeader, Panel, PanelHeader, Pill, StatCard } from "@/components/app/ui";
+import { useEffect, useState } from "react";
+import { Cpu, LifeBuoy, MapPin, ScanLine, Users, Wifi, WifiOff } from "lucide-react";
+import { EmptyState, PageHeader, Panel, PanelHeader, Pill, StatCard } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
-import { platformSupport } from "@/features/auth/data";
-import { devicesLive } from "@/features/demo/data";
-import { cn } from "@/lib/utils";
+import { ago, api, type Site } from "@/features/school/api";
 
+const HEALTH: Record<Site["health"], { label: string; tone: "emerald" | "rose" | "amber" | "slate" | "sky" }> = {
+  online: { label: "Sending scans", tone: "emerald" },
+  offline: { label: "Not heard from", tone: "rose" },
+  error: { label: "Can't read ZKTime", tone: "amber" },
+  waiting_setup: { label: "Not set up yet", tone: "sky" },
+  code_expired: { label: "Not set up yet", tone: "slate" },
+};
+
+/** The PC at the school that runs ZKTime and the DiamondAttendance agent. Read-only: Diamond Attendance adds and moves PCs. */
 export default function DevicesPage() {
-  const { inst, dayKey } = useAdmin();
-  const devices = devicesLive(inst, dayKey);
-  const online = devices.filter((d) => d.status === "online");
-  const offline = devices.filter((d) => d.status !== "online");
-  const scans = devices.reduce((a, d) => a + d.scansToday, 0);
+  const { now } = useAdmin();
+  const [sites, setSites] = useState<Site[] | null>(null);
+  useEffect(() => {
+    const load = () => api<Site[]>("/school/sites").then(setSites).catch(() => undefined);
+    void load();
+    const t = setInterval(load, 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const list = sites ?? [];
+  const online = list.filter((s) => s.health === "online").length;
 
   return (
     <div>
-      <PageHeader eyebrow="Scanners" title="Scanners" sub="The fingerprint and face terminals at your gates, and the sync agent that sends their scans to Diamond Attendance." />
+      <PageHeader eyebrow="School PC" title="School PC" sub="The computer that runs ZKTime and sends your scans to Diamond Attendance. It starts by itself when the PC is switched on." />
 
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard index={0} label="Online" value={`${online.length}/${devices.length}`} icon={Wifi} tone="emerald" />
-        <StatCard index={1} label="Offline" value={offline.length} icon={WifiOff} tone={offline.length ? "rose" : "slate"} valueClass={offline.length ? "text-rose-600 dark:text-rose-400" : undefined} />
-        <StatCard index={2} label="Scans today" value={scans.toLocaleString()} icon={ScanLine} tone="sky" />
-        <StatCard index={3} label="Sync agent" value="Running" icon={Cpu} tone="brand" sub="Last heartbeat under a minute ago" />
+        <StatCard index={0} label="Sending scans" value={`${online}/${list.length}`} icon={online === list.length && list.length ? Wifi : WifiOff} tone={online === list.length && list.length ? "emerald" : "rose"} />
+        <StatCard index={1} label="Scans today" value={list.reduce((a, s) => a + s.scans_today, 0)} icon={ScanLine} tone="sky" />
+        <StatCard index={2} label="On the scanner" value={list.reduce((a, s) => a + (s.people_count ?? 0), 0)} icon={Users} tone="brand" sub="people registered in ZKTime" />
+        <StatCard index={3} label="Last heard" value={list[0] ? ago(list[0].last_seen_at, now.getTime()) : "—"} icon={Cpu} tone="slate" />
       </div>
 
-      {offline.length > 0 && (
-        <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 sm:flex-row sm:items-center sm:justify-between dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-          <div className="flex items-start gap-2.5">
-            <WifiOff className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              <strong>{offline.map((d) => d.name).join(", ")}</strong> {offline.length > 1 ? "are" : "is"} offline. The scanner keeps recording and syncs automatically once it&apos;s back. Check its power and network cable, or call support.
-            </span>
-          </div>
-          <a href={`tel:${platformSupport.phone.replace(/\s/g, "")}`} className="flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700">
-            <Phone className="h-3.5 w-3.5" /> Call support
-          </a>
-        </div>
-      )}
-
-      <div className="grid gap-4 md:grid-cols-2">
-        {devices.map((d, i) => {
-          const on = d.status === "online";
-          return (
-            <motion.div key={d.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.06 }}>
-              <Panel className={cn("relative overflow-hidden p-5", !on && "border-rose-300 dark:border-rose-500/40")}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <span className={cn("relative flex h-12 w-12 items-center justify-center rounded-2xl", on ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400" : "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400")}>
-                      <Fingerprint className="h-6 w-6" />
-                    </span>
-                    <div>
-                      <p className="font-display text-base font-bold text-heading">{d.name}</p>
-                      <p className="flex items-center gap-1 text-xs text-muted">
-                        <MapPin className="h-3 w-3" /> {d.location}
-                      </p>
-                    </div>
-                  </div>
-                  <Pill tone={on ? "emerald" : "rose"}>
-                    <span className={cn("h-1.5 w-1.5 rounded-full", on ? "animate-pulse bg-emerald-500" : "bg-rose-500")} />
-                    {on ? "Online" : "Offline"}
-                  </Pill>
+      <Panel className="mb-6">
+        <PanelHeader title="Your school PCs" />
+        {!sites ? (
+          <EmptyState icon={Cpu} title="Loading…" />
+        ) : list.length === 0 ? (
+          <EmptyState icon={Cpu} title="No PC set up yet" body="Diamond Attendance sets this up with you." />
+        ) : (
+          <ul className="divide-y divide-line">
+            {list.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
+                <div>
+                  <p className="font-semibold text-heading">{s.label}</p>
+                  <p className="flex items-center gap-1 text-xs text-muted">
+                    <MapPin className="h-3 w-3" /> {s.location || "—"}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-faint">
+                    {s.enrolled_at ? `last heard ${ago(s.last_seen_at, now.getTime())} · ${s.scans_today} scans today${s.people_list_at ? ` · people list ${ago(s.people_list_at, now.getTime())}` : ""}` : "waiting to be set up"}
+                  </p>
+                  {s.last_error && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{s.last_error}</p>}
                 </div>
-                <div className="mt-5 grid grid-cols-3 gap-2 text-xs">
-                  <Metric label="Last seen" value={on ? "Just now" : `${d.lastSeenMins} min ago`} warn={!on} />
-                  <Metric label="Scans today" value={String(d.scansToday)} />
-                  <Metric label="Model" value={d.model.replace("ZKTeco ", "")} />
-                </div>
-                <p className="mt-3 font-mono text-[10.5px] text-faint">Serial {d.serial}</p>
-              </Panel>
-            </motion.div>
-          );
-        })}
-      </div>
-
-      <Panel className="mt-6">
-        <PanelHeader title="How scanners work" sub="Managed for you by Diamond Attendance" />
-        <div className="grid gap-4 p-5 text-sm md:grid-cols-3">
-          {[
-            { icon: Fingerprint, t: "Register at the terminal", b: "Add the person in People first, then register their fingerprint or face on the scanner using their ID." },
-            { icon: Activity, t: "Offline is OK", b: "If the internet or power drops, scanners keep recording. The sync agent sends everything when it reconnects." },
-            { icon: LifeBuoy, t: "Need a new scanner moved?", b: `Adding, moving or replacing scanners is done by Diamond Attendance. Call ${platformSupport.phone}.` },
-          ].map((x) => (
-            <div key={x.t} className="flex gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-subtle text-[color:var(--brand-fg)]">
-                <x.icon className="h-4 w-4" />
-              </span>
-              <div>
-                <p className="font-semibold text-heading">{x.t}</p>
-                <p className="mt-0.5 text-xs text-muted">{x.b}</p>
-              </div>
-            </div>
-          ))}
-        </div>
+                <Pill tone={HEALTH[s.health].tone}>{HEALTH[s.health].label}</Pill>
+              </li>
+            ))}
+          </ul>
+        )}
       </Panel>
-    </div>
-  );
-}
 
-function Metric({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
-  return (
-    <div className="rounded-xl bg-card-muted p-2.5">
-      <p className="text-[10.5px] text-muted">{label}</p>
-      <p className={cn("mt-0.5 truncate font-mono font-semibold", warn ? "text-rose-600 dark:text-rose-400" : "text-heading")}>{value}</p>
+      <Panel>
+        <PanelHeader title="If the PC stops sending scans" right={<LifeBuoy className="h-4 w-4 text-faint" />} />
+        <ul className="space-y-2 p-5 text-sm text-body">
+          <li>1. Make sure the PC is switched on and connected to the internet.</li>
+          <li>2. Make sure ZKTime is open and downloading from the scanner.</li>
+          <li>3. Nothing is lost while it&apos;s off: the scanner and the PC keep the scans and send them when it&apos;s back.</li>
+          <li>4. Still stuck? Contact Diamond Attendance with the PC&apos;s name above.</li>
+        </ul>
+      </Panel>
     </div>
   );
 }

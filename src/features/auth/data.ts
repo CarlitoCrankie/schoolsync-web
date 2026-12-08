@@ -96,8 +96,8 @@ export const roles: Record<Role, RoleConfig> = {
     key: "admin",
     title: "Administrator",
     blurb: "Manage people, attendance and settings.",
-    idLabel: "Username or email",
-    idPlaceholder: "e.g. admin or name@school.edu.gh",
+    idLabel: "Email",
+    idPlaceholder: "e.g. name@school.edu.gh",
     submit: "Sign in as administrator",
   },
 };

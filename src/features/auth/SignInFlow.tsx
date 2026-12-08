@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { homeFor, saveSession } from "@/features/session/session";
+import { homeFor } from "@/features/session/session";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeft,
@@ -29,14 +29,26 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AuthShell } from "./AuthShell";
-import { setNewPassword, signIn, type SignInResult } from "./api";
-import { findInstitution, institutions, platformSupport, roles, rolesFor, type Institution, type InstitutionType, type Role } from "./data";
+import { setNewPassword } from "./api";
+import { ApiError, api, toInstitution, type PublicInstitution } from "@/features/school/api";
+import { platformSupport, roles, rolesFor, type Institution, type InstitutionType, type Role } from "./data";
 import { clearRemembered, loadRemembered, saveRemembered } from "./remembered";
 import { Banner, InstitutionMark, OptionCard, PrimaryButton, StepTitle, inputClass } from "./ui";
 
 type Step = "type" | "institution" | "role" | "credentials" | "set-password" | "forgot" | "done";
 const order: Step[] = ["type", "institution", "role", "credentials", "set-password", "forgot", "done"];
 const numbered: Partial<Record<Step, number>> = { type: 1, institution: 2, role: 3, credentials: 4 };
+
+/** Roles whose sign-in is live. Parents and staff come in the next release. */
+const LIVE_ROLES: Role[] = ["admin"];
+
+type SignInError =
+  | { error: "invalid" }
+  | { error: "bad_code" }
+  | { error: "locked"; retryAt: number }
+  | { error: "deactivated" }
+  | { error: "institution_inactive" }
+  | { error: "other"; message: string };
 
 const roleIcons: Record<Role, typeof Users> = { parent: Users, staff: IdCard, admin: ShieldCheck };
 const roleTint: Record<Role, string> = {
@@ -55,18 +67,29 @@ export function SignInFlow() {
   const [expired, setExpired] = useState(false);
   const [offline, setOffline] = useState(false);
   const [displayName, setDisplayName] = useState("");
+  const [list, setList] = useState<Institution[] | null>(null);
 
-  // Restore "remember me", session-expired notice and connectivity.
+  // Institutions on Diamond Attendance (disabled ones are never listed), then "remember me".
   useEffect(() => {
-    const saved = loadRemembered();
-    const savedInst = findInstitution(saved?.institutionId);
-    if (saved && savedInst) {
-      setInst(savedInst);
-      setType(savedInst.type);
-      setRole(saved.role);
-      setReturning(true);
-      setStep("credentials");
-    }
+    api<PublicInstitution[]>("/public/institutions")
+      .then((l) => {
+        const all = l.map(toInstitution);
+        setList(all);
+        const saved = loadRemembered();
+        const savedInst = all.find((i) => i.id === saved?.institutionId);
+        if (saved && savedInst && LIVE_ROLES.includes(saved.role)) {
+          setInst(savedInst);
+          setType(savedInst.type);
+          setRole(saved.role);
+          setReturning(true);
+          setStep("credentials");
+        }
+      })
+      .catch(() => setList([]));
+  }, []);
+
+  // Session-expired notice and connectivity.
+  useEffect(() => {
     setExpired(new URLSearchParams(window.location.search).get("reason") === "expired");
     const sync = () => setOffline(!navigator.onLine);
     sync();
@@ -187,6 +210,7 @@ export function SignInFlow() {
                 {step === "institution" && (
                   <InstitutionStep
                     type={type}
+                    list={list}
                     onPick={(i) => {
                       setInst(i);
                       setRole(undefined);
@@ -216,7 +240,7 @@ export function SignInFlow() {
                     onSuccess={(name, identifier, mustChange, remember) => {
                       setExpired(false);
                       setDisplayName(name);
-                      saveSession({ kind: "institution", institutionId: inst.id, role, identifier, name });
+                      void identifier;
                       if (remember) saveRemembered({ institutionId: inst.id, role });
                       else clearRemembered();
                       go(mustChange ? "set-password" : "done");
@@ -239,7 +263,6 @@ export function SignInFlow() {
           </footer>
         </motion.div>
 
-        <PreviewNote />
       </div>
     </AuthShell>
   );
@@ -265,11 +288,11 @@ function TypeStep({ onPick }: { onPick: (t: InstitutionType) => void }) {
   );
 }
 
-function InstitutionStep({ type, onPick }: { type: InstitutionType; onPick: (i: Institution) => void }) {
+function InstitutionStep({ type, list: all, onPick }: { type: InstitutionType; list: Institution[] | null; onPick: (i: Institution) => void }) {
   const [q, setQ] = useState("");
   const list = useMemo(
-    () => institutions.filter((i) => i.active && i.type === type && `${i.name} ${i.location}`.toLowerCase().includes(q.trim().toLowerCase())),
-    [q, type],
+    () => (all ?? []).filter((i) => i.active && i.type === type && `${i.name} ${i.location}`.toLowerCase().includes(q.trim().toLowerCase())),
+    [all, q, type],
   );
   const noun = type === "school" ? "school" : "organisation";
 
@@ -298,7 +321,8 @@ function InstitutionStep({ type, onPick }: { type: InstitutionType; onPick: (i: 
             </motion.div>
           ))}
         </AnimatePresence>
-        {list.length === 0 && (
+        {all === null && <p className="py-6 text-center text-[12.5px] text-muted">Loading…</p>}
+        {all !== null && list.length === 0 && (
           <div className="rounded-2xl border border-dashed border-line px-4 py-8 text-center">
             <Search className="mx-auto h-5 w-5 text-faint" />
             <p className="mt-2 text-sm font-semibold text-heading">Not listed?</p>
@@ -322,9 +346,10 @@ function RoleStep({ inst, onPick, onChange }: { inst: Institution; onPick: (r: R
         {rolesFor(inst.type).map((r, i) => {
           const cfg = roles[r];
           const Icon = r === "staff" && inst.type === "organisation" ? Briefcase : roleIcons[r];
+          const live = LIVE_ROLES.includes(r);
           return (
-            <motion.div key={r} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0, transition: { delay: i * 0.06 } }}>
-              <OptionCard icon={Icon} iconClass={roleTint[r]} title={cfg.title} body={cfg.blurb} onClick={() => onPick(r)} />
+            <motion.div key={r} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0, transition: { delay: i * 0.06 } }} className={live ? undefined : "pointer-events-none opacity-55"} aria-disabled={!live}>
+              <OptionCard icon={Icon} iconClass={roleTint[r]} title={cfg.title} body={live ? cfg.blurb : `Coming soon. ${inst.name} will send you your sign-in details when it opens.`} onClick={() => live && onPick(r)} />
             </motion.div>
           );
         })}
@@ -358,7 +383,9 @@ function CredentialsStep({
   const [show, setShow] = useState(false);
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<Exclude<SignInResult, { ok: true }>>();
+  const [code, setCode] = useState("");
+  const [needCode, setNeedCode] = useState(false);
+  const [error, setError] = useState<SignInError>();
   const [now, setNow] = useState(() => Date.now());
   const [shake, setShake] = useState(0);
 
@@ -373,13 +400,28 @@ function CredentialsStep({
     e.preventDefault();
     setLoading(true);
     setError(undefined);
-    const res = await signIn({ institutionId: inst.id, role, identifier, password });
-    setLoading(false);
-    setNow(Date.now());
-    if (res.ok) onSuccess(res.displayName, identifier.trim(), res.mustChangePassword, remember);
-    else {
-      setError(res);
-      setPassword("");
+    try {
+      const r = await api<{ user: { name: string | null; email: string } }>("/auth/school/login", {
+        method: "POST",
+        body: { institution: inst.id, email: identifier.trim(), password, code: needCode ? code.trim() : undefined },
+      });
+      setLoading(false);
+      onSuccess(r.user.name || r.user.email, identifier.trim(), false, remember);
+    } catch (e) {
+      const ex = e as ApiError;
+      setLoading(false);
+      setNow(Date.now());
+      if (ex.code === "code_required") {
+        setNeedCode(true);
+        return;
+      }
+      if (ex.code === "locked") setError({ error: "locked", retryAt: Date.now() + 15 * 60_000 });
+      else if (ex.code === "institution_disabled") setError({ error: "institution_inactive" });
+      else if (ex.code === "invalid_credentials") {
+        setError({ error: needCode ? "bad_code" : "invalid" });
+        if (!needCode) setPassword("");
+        setCode("");
+      } else setError({ error: "other", message: ex.message });
       setShake((s) => s + 1);
     }
   }
@@ -403,7 +445,17 @@ function CredentialsStep({
       <AnimatePresence>
         {error?.error === "invalid" && (
           <Banner key="invalid" tone="rose" icon={ShieldX}>
-            <strong>That ID or password isn&apos;t right.</strong> {error.attemptsLeft} attempt{error.attemptsLeft === 1 ? "" : "s"} left before sign-in is paused for 15 minutes.
+            <strong>That email or password isn&apos;t right.</strong> After 5 wrong tries, sign-in is paused for 15 minutes.
+          </Banner>
+        )}
+        {error?.error === "bad_code" && (
+          <Banner key="bad_code" tone="rose" icon={ShieldX}>
+            <strong>That code didn&apos;t work.</strong> Wait for the next code in your authenticator app and try again.
+          </Banner>
+        )}
+        {error?.error === "other" && (
+          <Banner key="other" tone="rose" icon={ShieldX}>
+            {error.message}
           </Banner>
         )}
         {error?.error === "locked" && lockedFor > 0 && (
@@ -424,7 +476,27 @@ function CredentialsStep({
       </AnimatePresence>
 
       <motion.form key={shake} onSubmit={submit} className="space-y-4" animate={shake ? { x: [0, -8, 8, -5, 5, 0] } : undefined} transition={{ duration: 0.4 }}>
-        <div>
+        {needCode && (
+          <div>
+            <label htmlFor="code" className="mb-1.5 block text-[12px] font-semibold text-body">Code from your authenticator app</label>
+            <input
+              id="code"
+              autoFocus
+              required
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={7}
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/[^\d ]/g, ""))}
+              placeholder="000000"
+              className={cn(inputClass, "text-center font-mono text-lg tracking-[0.4em]")}
+            />
+            <button type="button" onClick={() => { setNeedCode(false); setCode(""); setError(undefined); }} className="mt-2 text-[11.5px] text-muted underline">
+              Use a different account
+            </button>
+          </div>
+        )}
+        <div className={needCode ? "hidden" : undefined}>
           <label htmlFor="identifier" className="mb-1.5 block text-[12px] font-semibold text-body">{cfg.idLabel}</label>
           <input
             id="identifier"
@@ -440,7 +512,7 @@ function CredentialsStep({
           {cfg.idHelp && <p id="identifier-help" className="mt-1.5 text-[11.5px] text-muted">{cfg.idHelp}</p>}
         </div>
 
-        <div>
+        <div className={needCode ? "hidden" : undefined}>
           <div className="mb-1.5 flex items-center justify-between">
             <label htmlFor="password" className="block text-[12px] font-semibold text-body">Password</label>
             <button type="button" onClick={onForgot} className="text-[12px] font-medium text-[color:var(--brand-fg)] hover:underline">
@@ -475,7 +547,7 @@ function CredentialsStep({
         </label>
 
         <PrimaryButton type="submit" loading={loading} disabled={loading || offline || lockedFor > 0}>
-          {loading ? "Signing in…" : cfg.submit}
+          {loading ? "Signing in…" : needCode ? "Verify" : cfg.submit}
         </PrimaryButton>
       </motion.form>
 
@@ -543,13 +615,21 @@ function SetPasswordStep({ onDone }: { onDone: () => void }) {
 }
 
 function ForgotStep({ inst, role, onBack }: { inst: Institution; role: Role; onBack: () => void }) {
-  const contact = role === "admin" ? { name: platformSupport.name, phone: platformSupport.phone, email: platformSupport.email } : { name: inst.name, ...inst.contact };
+  // Administrators are helped by Diamond Attendance: the contacts set in the owner console.
+  const [support, setSupport] = useState({ phone: platformSupport.phone, email: platformSupport.email });
+  useEffect(() => {
+    if (role !== "admin") return;
+    api<{ contact_phone?: string; contact_email?: string }>("/public/site-settings")
+      .then((x) => setSupport((cur) => ({ phone: x.contact_phone ?? cur.phone, email: x.contact_email ?? cur.email })))
+      .catch(() => undefined);
+  }, [role]);
+  const contact = role === "admin" ? { name: platformSupport.name, ...support } : { name: inst.name, ...inst.contact };
   const message =
     role === "parent"
       ? `Your password is managed by ${inst.name}. Please contact the school to have it reset.`
       : role === "staff"
         ? "Please contact your administrator to reset your password."
-        : "Please contact Diamond Attendance support to reset your password.";
+        : "Diamond Attendance can send you a new sign-in link. Contact us and we'll reset it.";
 
   return (
     <>
@@ -624,29 +704,6 @@ function ContextChip({ inst, role, onChange }: { inst: Institution; role?: Role;
       <button type="button" onClick={onChange} className="shrink-0 text-[11.5px] font-semibold text-[color:var(--brand-fg)] hover:underline">
         Change
       </button>
-    </div>
-  );
-}
-
-function PreviewNote() {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="mt-4 text-center">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-muted hover:text-heading">
-        <Info className="h-3.5 w-3.5" /> Preview mode, no live accounts yet
-      </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
-            <div className="mt-2 rounded-xl border border-dashed border-line px-4 py-3 text-left text-[11.5px] leading-relaxed text-muted">
-              Password <code className="font-mono text-heading">demo1234</code> signs in with any ID. Staff/admin IDs starting with{" "}
-              <code className="font-mono text-heading">NEW</code> show first-time password setup. ID <code className="font-mono text-heading">INACTIVE</code> shows a deactivated
-              account. Five wrong passwords pause sign-in for 15 minutes. Add <code className="font-mono text-heading">?reason=expired</code> to the URL to see the session-expired notice. After sign-in you land on your dashboard; as a parent of the demo schools, try a student ID like{" "}
-              <code className="font-mono text-heading">DS-2024-0001</code>.
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
