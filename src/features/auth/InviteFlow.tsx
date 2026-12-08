@@ -11,7 +11,7 @@ import { Banner, InstitutionMark, PrimaryButton, StepTitle, inputClass } from ".
 import { saveRemembered } from "./remembered";
 import { ApiError, api, toInstitution, type PublicInstitution } from "@/features/school/api";
 
-type Invite = { name: string | null; email: string; role: "institution_admin" | "staff"; institution: PublicInstitution; totp_secret: string | null; otpauth_url: string | null };
+type Invite = { name: string | null; email: string; role: "super_admin" | "institution_admin" | "staff"; institution: PublicInstitution | null; totp_secret: string | null; otpauth_url: string | null };
 
 /**
  * The one-time link a new school admin receives: choose a password and add the authenticator app.
@@ -45,7 +45,8 @@ export function InviteFlow() {
       .catch(() => setState("invalid"));
   }, []);
 
-  const inst = invite ? toInstitution(invite.institution) : undefined;
+  const inst = invite?.institution ? toInstitution(invite.institution) : undefined;
+  const owner = invite?.role === "super_admin";
   const admin = invite?.role !== "staff";
   const checks = [
     { ok: pw.length >= 12, label: "At least 12 characters" },
@@ -59,8 +60,13 @@ export function InviteFlow() {
     setBusy(true);
     setErr("");
     try {
-      const r = await api<{ institution: string; role: "admin" | "staff" }>("/auth/invite/accept", { method: "POST", body: { token, password: pw, code: admin ? code.replace(/\s/g, "") : undefined } });
-      saveRemembered({ institutionId: r.institution, role: r.role });
+      const r = await api<{ institution: string | null; role: "admin" | "staff" | "owner" }>("/auth/invite/accept", { method: "POST", body: { token, password: pw, code: admin ? code.replace(/\s/g, "") : undefined } });
+      if (r.role === "owner" || !r.institution) {
+        // the console has its own address; they sign in there with the password and app they just set up
+        window.location.replace(`${window.location.protocol}//console.${window.location.host.replace(/^www\./, "")}/login`);
+        return;
+      }
+      saveRemembered({ institutionId: r.institution, role: r.role as "admin" | "staff" });
       router.replace(r.role === "staff" ? "/staff" : "/admin");
     } catch (ex) {
       setErr((ex as ApiError).message);
@@ -83,7 +89,7 @@ export function InviteFlow() {
             )}
             <div className="min-w-0">
               <p className="truncate font-display text-[14px] font-semibold text-heading">{inst?.name ?? "Diamond Attendance"}</p>
-              <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">{invite?.role === "staff" ? "Staff sign-in set-up" : "Administrator set-up"}</p>
+              <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">{invite?.role === "staff" ? "Staff sign-in set-up" : owner ? "Owner console set-up" : "Administrator set-up"}</p>
             </div>
           </header>
 
@@ -101,7 +107,13 @@ export function InviteFlow() {
               <motion.form onSubmit={submit} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
                 <StepTitle
                   title={`Welcome${invite.name ? `, ${invite.name.split(/\s+/)[0]}` : ""}`}
-                  body={admin ? `You're the administrator for ${invite.institution.name}. Two quick steps and you're in.` : `Choose a password to see your attendance at ${invite.institution.name}.`}
+                  body={
+                    owner
+                      ? "You've been added to the Diamond Attendance owner console. Two quick steps, then you'll sign in at the console."
+                      : admin
+                        ? `You're the administrator for ${invite.institution?.name}. Two quick steps and you're in.`
+                        : `Choose a password to see your attendance at ${invite.institution?.name}.`
+                  }
                 />
 
                 <section className="space-y-3">
@@ -165,7 +177,7 @@ export function InviteFlow() {
                   </Banner>
                 )}
                 <PrimaryButton type="submit" loading={busy} disabled={busy || !checks.every((c) => c.ok)}>
-                  {busy ? "Setting up…" : "Finish and open my dashboard"}
+                  {busy ? "Setting up…" : owner ? "Finish and go to the console" : "Finish and open my dashboard"}
                 </PrimaryButton>
               </motion.form>
             )}

@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Activity, Building2, Fingerprint, LayoutGrid, Settings, ShieldCheck } from "lucide-react";
+import { Activity, Building2, Fingerprint, LayoutGrid, Settings, ShieldCheck, UsersRound } from "lucide-react";
 import { BiometricLoader } from "@/components/brand/Biometric";
 import { AppShell, type NavItem } from "@/components/app/AppShell";
 import { ToastProvider } from "@/components/app/ui";
@@ -73,6 +73,7 @@ export function ConsoleLayout({ children }: { children: React.ReactNode }) {
     { href: "/devices", label: "School PCs", icon: Fingerprint, badge: needAttention || undefined, badgeTone: "rose" },
     { href: "/live", label: "Live sync", icon: Activity },
     { href: "/settings", label: "Website contacts", icon: Settings },
+    { href: "/team", label: "Console users", icon: UsersRound },
   ];
   const name = owner.name || owner.email.split("@")[0];
   const todayKey = dateKey(now);
