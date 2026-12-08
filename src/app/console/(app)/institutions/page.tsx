@@ -16,6 +16,7 @@ import {
   ImagePlus,
   KeyRound,
   MapPin,
+  MessageSquareText,
   Pencil,
   Plus,
   Power,
@@ -162,7 +163,7 @@ export default function InstitutionsPage() {
 
 /* ───────────────────────── Manage one institution ───────────────────────── */
 
-type Tab = "details" | "admins" | "pcs" | "branding" | "status";
+type Tab = "details" | "admins" | "pcs" | "messages" | "branding" | "status";
 
 function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; sites: ApiSite[]; onClose: () => void; reload: () => Promise<void> }) {
   const [tab, setTab] = useState<Tab>("details");
@@ -187,6 +188,7 @@ function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; s
             { value: "details", label: "Details" },
             { value: "admins", label: "Admins" },
             { value: "pcs", label: `School PCs (${sites.length})` },
+            { value: "messages", label: "Messages" },
             { value: "branding", label: "Branding" },
             { value: "status", label: inst.status === "active" ? "Disable / delete" : "Enable / delete" },
           ]}
@@ -195,6 +197,7 @@ function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; s
       {tab === "details" && <DetailsTab inst={inst} reload={reload} />}
       {tab === "admins" && <AdminsTab inst={inst} />}
       {tab === "pcs" && <PcsTab inst={inst} sites={sites} reload={reload} />}
+      {tab === "messages" && <MessagesTab inst={inst} reload={reload} />}
       {tab === "branding" && <BrandingTab inst={inst} reload={reload} />}
       {tab === "status" && <StatusTab inst={inst} reload={reload} onDeleted={onClose} />}
     </Modal>
@@ -586,6 +589,94 @@ function PcsTab({ inst, sites, reload }: { inst: ApiInstitution; sites: ApiSite[
           {removing?.label} stops sending scans straight away: its key no longer works. Scans it already sent are kept. To use that PC again, add it as a new PC and run Setup.cmd with the new code.
         </p>
       </Modal>
+    </div>
+  );
+}
+
+type Usage = { month: string; sms: Record<string, number>; email: Record<string, number>; sms_billable: number; email_billable: number };
+
+/** Whether this school's parents get SMS and email, the SMS sender name, and this month's messages (for invoicing). */
+function MessagesTab({ inst, reload }: { inst: ApiInstitution; reload: () => Promise<void> }) {
+  const toast = useToast();
+  const [sms, setSms] = useState(inst.sms_enabled);
+  const [sender, setSender] = useState(inst.sms_sender_id ?? "");
+  const [cap, setCap] = useState(inst.sms_monthly_cap?.toString() ?? "");
+  const [email, setEmail] = useState(inst.email_enabled);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const month = new Date().toISOString().slice(0, 7);
+  useEffect(() => {
+    api<Usage>(`/platform/institutions/${inst.id}/usage?month=${month}`).then(setUsage).catch(() => setUsage(null));
+  }, [inst.id, month]);
+  const senderOk = /^[A-Za-z0-9]{1,11}$/.test(sender);
+  async function save() {
+    setErr("");
+    if (sms && !senderOk) return setErr("SMS needs a sender ID: 1 to 11 letters or digits, no spaces, exactly as approved by Arkesel.");
+    setBusy(true);
+    try {
+      await api(`/platform/institutions/${inst.id}/features`, {
+        method: "PATCH",
+        body: { sms_enabled: sms, sms_sender_id: sender ? sender : null, sms_monthly_cap: cap.trim() ? Number(cap) : null, email_enabled: email },
+      });
+      await reload();
+      toast("Message settings saved");
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  const count = (o: Record<string, number> | undefined, k: string) => o?.[k] ?? 0;
+  return (
+    <div className="grid gap-6 sm:grid-cols-2">
+      <div className="space-y-4">
+        <label className="flex items-start gap-3 rounded-xl border border-line p-3">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[color:var(--brand-fg)]" checked={sms} onChange={(e) => setSms(e.target.checked)} />
+          <span>
+            <span className="block text-sm font-semibold text-heading">SMS to parents</span>
+            <span className="block text-xs text-muted">Costs you per message. The school still chooses which events to send in its own Settings.</span>
+          </span>
+        </label>
+        <Field label="SMS sender ID" hint="What parents see as the sender. Up to 11 letters or digits, and it must be approved on your Arkesel account first.">
+          <input className={fieldClass + " font-mono"} maxLength={11} value={sender} onChange={(e) => setSender(e.target.value.replace(/[^A-Za-z0-9]/g, ""))} placeholder="e.g. KenteAcad" />
+        </Field>
+        <Field label="Monthly SMS limit (optional)" hint="Stops sending SMS for the rest of the month after this many. Leave empty for no limit.">
+          <input className={fieldClass} inputMode="numeric" value={cap} onChange={(e) => setCap(e.target.value.replace(/\D/g, ""))} placeholder="No limit" />
+        </Field>
+        <label className="flex items-start gap-3 rounded-xl border border-line p-3">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[color:var(--brand-fg)]" checked={email} onChange={(e) => setEmail(e.target.checked)} />
+          <span>
+            <span className="block text-sm font-semibold text-heading">Email to parents</span>
+            <span className="block text-xs text-muted">Free to send. On for every school unless you turn it off.</span>
+          </span>
+        </label>
+        {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err}</p>}
+        <Button icon={Check} disabled={busy} onClick={save}>
+          Save message settings
+        </Button>
+      </div>
+      <div className="rounded-2xl border border-line bg-card-muted p-4">
+        <p className="flex items-center gap-2 text-sm font-semibold text-heading">
+          <MessageSquareText className="h-4 w-4 text-[color:var(--brand-fg)]" /> This month
+        </p>
+        {!usage ? (
+          <p className="mt-3 text-sm text-muted">Loading…</p>
+        ) : (
+          <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+            <div className="rounded-xl bg-card p-3 ring-1 ring-line">
+              <dt className="text-xs text-muted">SMS sent</dt>
+              <dd className="font-mono text-2xl font-bold text-heading">{usage.sms_billable}</dd>
+              <dd className="text-[11px] text-muted">{count(usage.sms, "failed")} failed · {count(usage.sms, "skipped")} not sent</dd>
+            </div>
+            <div className="rounded-xl bg-card p-3 ring-1 ring-line">
+              <dt className="text-xs text-muted">Emails sent</dt>
+              <dd className="font-mono text-2xl font-bold text-heading">{usage.email_billable}</dd>
+              <dd className="text-[11px] text-muted">{count(usage.email, "failed")} failed · {count(usage.email, "skipped")} not sent</dd>
+            </div>
+          </dl>
+        )}
+        <p className="mt-3 text-[11px] text-muted">&ldquo;Not sent&rdquo; covers parents with SMS or email switched off, a missing sender ID, or the monthly limit.</p>
+      </div>
     </div>
   );
 }
