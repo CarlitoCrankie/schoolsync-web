@@ -1,7 +1,7 @@
 "use client";
 
 import type { Institution } from "@/features/auth/data";
-import type { DayStatus } from "@/features/demo/data";
+import type { Arrival, Departure, DayStatus } from "@/features/attendance/status";
 
 /**
  * The school portal talks to the real API with the admin's session cookie (httpOnly, set by the API itself).
@@ -94,11 +94,11 @@ export type Person = {
   sign_in: { status: "invited" | "active" | "disabled"; last_login_at: string | null; login: string; password_set_at: string | null } | null;
 };
 
-export type Counts = Record<DayStatus | "total", number>;
-export type Rule = { start_time: string; late_after: string; end_time: string; early_exit_before: string; working_days: number[] };
+export type Counts = Record<DayStatus | Arrival | Departure | "total", number>;
+export type Rule = { start_time: string; late_after: string; end_time: string; early_exit_before: string; working_days: number[]; leave_late_grace_minutes: number };
 export type DayRow = {
   id: string; person_type: "student" | "staff"; first_name: string; last_name: string; unique_code: string; grade_class: string | null; title: string | null;
-  badge: string | null; parent_phone: string | null; status: DayStatus; first_in: string | null; last_out: string | null; minutes_late: number;
+  badge: string | null; parent_phone: string | null; status: DayStatus; arrival: Arrival | null; departure: Departure | null; first_in: string | null; last_out: string | null; minutes_late: number;
 };
 export type Day = {
   date: string; today: string; timezone: string; closure: { kind: string; note: string | null } | null;

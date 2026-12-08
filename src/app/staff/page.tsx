@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { motion } from "motion/react";
 import { ArrowRight, CheckCircle2, Clock, Moon, Timer } from "lucide-react";
-import { Panel, PanelHeader, StatusPill } from "@/components/app/ui";
+import { DayPills, Panel, PanelHeader } from "@/components/app/ui";
 import { Bars, Ring } from "@/components/app/charts";
 import { usePortal } from "@/features/portal/PortalContext";
 import { DayRow, DayTimeline, MiniStat, minutesIn } from "@/features/portal/widgets";
-import { tally } from "@/features/demo/data";
+import { tally } from "@/features/attendance/status";
 import { addDays, fmtDate, fmtHours, fmtTime, fromKey, nowMinutes, toMinutes } from "@/lib/format";
 
 export default function StaffHome() {
@@ -26,15 +26,18 @@ export default function StaffHome() {
   });
   const greeting = now.getHours() < 12 ? "Good morning" : now.getHours() < 17 ? "Good afternoon" : "Good evening";
 
+  const waiting = rec.status === "absent" && dayKey === todayKey && nowMinutes(now) <= toMinutes(rules.late);
   const state = !isWorkingDay
     ? { icon: Moon, title: "Not a working day", body: `Your last working day was ${fmtDate(dayKey, { weekday: "long", day: "numeric", month: "short" })}.` }
-    : rec.status === "not_yet"
+    : waiting
       ? { icon: Clock, title: "Not clocked in yet", body: `Your day starts at ${fmtTime(rules.start)}. Clock-ins after ${fmtTime(rules.late)} count as late.` }
       : rec.status === "absent"
         ? { icon: Clock, title: "No clock-in today", body: `Nothing recorded by ${fmtTime(rules.late)}. If you're in, check with the admin that your scan went through.` }
-        : rec.out
-          ? { icon: CheckCircle2, title: "Clocked out", body: `You worked ${fmtHours(liveMins)} today.` }
-          : { icon: Timer, title: "You're clocked in", body: `Since ${fmtTime(rec.in)}. Day ends at ${fmtTime(rules.end)}.` };
+        : rec.departure === "no_checkout"
+          ? { icon: Clock, title: "No clock-out", body: `You clocked in at ${fmtTime(rec.in)} but there's no clock-out. Remember to scan when you leave.` }
+          : rec.out
+            ? { icon: CheckCircle2, title: "Clocked out", body: `You worked ${fmtHours(liveMins)} today.` }
+            : { icon: Timer, title: "You're clocked in", body: `Since ${fmtTime(rec.in)}. Day ends at ${fmtTime(rules.end)}.` };
 
   return (
     <div className="space-y-5 pt-1">
@@ -49,7 +52,7 @@ export default function StaffHome() {
             <div className="flex flex-wrap items-center gap-2">
               <state.icon className="h-4 w-4 text-[color:var(--brand-fg)]" />
               <p className="font-display text-lg font-bold text-heading">{state.title}</p>
-              {isWorkingDay && rec.status !== "not_yet" && <StatusPill status={rec.status} extra={rec.status === "late" ? `+${rec.minutesLate}m` : undefined} />}
+              {isWorkingDay && !waiting && <DayPills r={rec} />}
             </div>
             <p className="mt-0.5 text-sm text-muted">{state.body}</p>
           </div>
@@ -85,7 +88,7 @@ export default function StaffHome() {
         <div className="flex items-center gap-5 p-5">
           <Ring value={month.rate} size={84} stroke={8} />
           <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
-            <MiniStat label="On time" value={month.present} tone="text-emerald-600 dark:text-emerald-400" />
+            <MiniStat label="On time" value={month.onTime + month.early} tone="text-emerald-600 dark:text-emerald-400" />
             <MiniStat label="Late" value={month.late} tone="text-amber-600 dark:text-amber-400" />
             <MiniStat label="Absent" value={month.absent} tone="text-rose-600 dark:text-rose-400" />
             <MiniStat label="Hours" value={fmtHours(month.minutes)} />

@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, Info, TriangleAlert, X, XCircle, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { DayStatus } from "@/features/demo/data";
+import type { PillStatus } from "@/features/attendance/status";
 
 /* ── Panel ─────────────────────────────────────────────────── */
 export function Panel({ className, children, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
@@ -126,17 +126,32 @@ export function StatCard({
   );
 }
 
+/** A day as pills: how they arrived and, if it stands out, how they left (or the day's status with no check-in). */
+export function DayPills({ r, showLate = true }: { r: { status: PillStatus; arrival?: PillStatus | null; departure?: PillStatus | null; minutesLate?: number; minutes_late?: number }; showLate?: boolean }) {
+  if (!r.arrival) return <StatusPill status={r.status} />;
+  const late = r.minutesLate ?? r.minutes_late ?? 0;
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      <StatusPill status={r.arrival} extra={showLate && r.arrival === "late" && late ? `+${late}m` : undefined} />
+      {r.departure && <StatusPill status={r.departure} />}
+    </span>
+  );
+}
+
 /* ── Status pill ───────────────────────────────────────────── */
-const statusMap: Record<DayStatus, { label: string; cls: string; dot: string }> = {
-  present: { label: "On time", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300", dot: "bg-emerald-500" },
+const statusMap: Record<PillStatus, { label: string; cls: string; dot: string }> = {
+  present: { label: "Present", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300", dot: "bg-emerald-500" },
+  on_time: { label: "On time", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300", dot: "bg-emerald-500" },
+  early: { label: "Early", cls: "bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300", dot: "bg-sky-500" },
+  left_late: { label: "Left late", cls: "bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300", dot: "bg-violet-500" },
+  no_checkout: { label: "No check-out", cls: "bg-slate-100 text-slate-700 ring-1 ring-slate-300 dark:bg-transparent dark:text-slate-300 dark:ring-slate-500/50", dot: "bg-slate-500" },
   late: { label: "Late", cls: "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300", dot: "bg-amber-500" },
   absent: { label: "Absent", cls: "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300", dot: "bg-rose-500" },
   left_early: { label: "Left early", cls: "bg-amber-50 text-amber-700 ring-1 ring-amber-300 dark:bg-transparent dark:text-amber-300 dark:ring-amber-500/40", dot: "bg-amber-500" },
-  not_yet: { label: "Not in yet", cls: "bg-subtle text-muted", dot: "bg-faint" },
   no_school: { label: "No school", cls: "bg-subtle text-faint", dot: "bg-faint" },
 };
 
-export function StatusPill({ status, extra, className }: { status: DayStatus; extra?: string; className?: string }) {
+export function StatusPill({ status, extra, className }: { status: PillStatus; extra?: string; className?: string }) {
   const s = statusMap[status];
   return (
     <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold", s.cls, className)}>

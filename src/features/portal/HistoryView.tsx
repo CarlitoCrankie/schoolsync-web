@@ -3,11 +3,11 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CalendarDays, Download, List, PartyPopper } from "lucide-react";
-import { Button, EmptyState, Panel, PanelHeader, Segmented, StatusPill } from "@/components/app/ui";
+import { Button, DayPills, EmptyState, Panel, PanelHeader, Segmented } from "@/components/app/ui";
 import { Bars } from "@/components/app/charts";
 import { usePortal } from "@/features/portal/PortalContext";
 import { AttendanceCalendar, DayRow, MiniStat, minutesIn } from "@/features/portal/widgets";
-import { tally, type DayStatus } from "@/features/demo/data";
+import { matches, tally, type PillStatus } from "@/features/attendance/status";
 import { downloadCsv } from "@/lib/useQuery";
 import { addDays, fmtDate, fmtHours, fmtTime, fromKey } from "@/lib/format";
 
@@ -19,13 +19,13 @@ export function HistoryView({ mode }: { mode: "parent" | "staff" }) {
   const staff = mode === "staff";
   const [range, setRange] = useState<Range>("month");
   const [view, setView] = useState<"calendar" | "list">(staff ? "list" : "calendar");
-  const [filter, setFilter] = useState<"all" | DayStatus>("all");
+  const [filter, setFilter] = useState<"all" | PillStatus>("all");
   const first = person.name.replace(/^(Mr\.|Mrs\.)\s/, "").split(" ")[0];
 
   const all = useMemo(() => history.slice(0, RANGE_DAYS[range]), [history, range]);
   const t = tally(all);
-  const days = all.filter((r) => r.status !== "no_school" && r.status !== "not_yet");
-  const shown = filter === "all" ? days : days.filter((r) => r.status === filter);
+  const days = all.filter((r) => r.status !== "no_school");
+  const shown = days.filter((r) => matches(r, filter));
 
   // Hours by weekday this week (Mon → today) for staff.
   const week = useMemo(() => {
@@ -72,7 +72,7 @@ export function HistoryView({ mode }: { mode: "parent" | "staff" }) {
 
       <div className={staff ? "grid grid-cols-2 gap-2 sm:grid-cols-4" : "grid grid-cols-2 gap-2 sm:grid-cols-4"}>
         <MiniStat label="Attendance" value={`${t.rate}%`} />
-        <MiniStat label="On time" value={t.present} tone="text-emerald-600 dark:text-emerald-400" />
+        <MiniStat label="On time" value={t.onTime + t.early} tone="text-emerald-600 dark:text-emerald-400" />
         <MiniStat label="Late" value={t.late} tone="text-amber-600 dark:text-amber-400" />
         {staff ? <MiniStat label="Hours" value={fmtHours(t.minutes)} /> : <MiniStat label="Absent" value={t.absent} tone="text-rose-600 dark:text-rose-400" />}
       </div>
@@ -90,9 +90,12 @@ export function HistoryView({ mode }: { mode: "parent" | "staff" }) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} className="rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs font-medium text-body">
             <option value="all">All days ({days.length})</option>
-            <option value="present">On time ({t.present})</option>
+            <option value="early">Early ({t.early})</option>
+            <option value="on_time">On time ({t.onTime})</option>
             <option value="late">Late ({t.late})</option>
             <option value="left_early">Left early ({t.leftEarly})</option>
+            <option value="left_late">Left late ({t.leftLate})</option>
+            <option value="no_checkout">No check-out ({t.noCheckout})</option>
             <option value="absent">Absent ({t.absent})</option>
           </select>
           <div className="flex items-center gap-2">
@@ -104,7 +107,7 @@ export function HistoryView({ mode }: { mode: "parent" | "staff" }) {
                 onClick={() =>
                   downloadCsv(`my-attendance-${todayKey}.csv`, [
                     ["Date", "Check in", "Check out", "Hours", "Status"],
-                    ...days.map((r) => [r.date, r.in ?? "", r.out ?? "", minutesIn(r) ? (minutesIn(r) / 60).toFixed(2) : "", r.status]),
+                    ...days.map((r) => [r.date, r.in ?? "", r.out ?? "", minutesIn(r) ? (minutesIn(r) / 60).toFixed(2) : "", [r.arrival ?? r.status, r.departure].filter(Boolean).join(" + ").replace(/_/g, " ")]),
                   ])
                 }
               >
@@ -129,7 +132,7 @@ export function HistoryView({ mode }: { mode: "parent" | "staff" }) {
           <EmptyState icon={CalendarDays} title="No days match" body="Try another filter or a longer range." />
         ) : view === "calendar" && !staff ? (
           <div className="p-4">
-            <AttendanceCalendar records={filter === "all" ? all.filter((r) => r.status !== "not_yet") : all.map((r) => (r.status === filter ? r : { ...r, status: "no_school" as const }))} />
+            <AttendanceCalendar records={filter === "all" ? all : all.map((r) => (matches(r, filter) ? r : { ...r, status: "no_school" as const }))} />
           </div>
         ) : staff ? (
           <div className="overflow-x-auto">
@@ -151,7 +154,7 @@ export function HistoryView({ mode }: { mode: "parent" | "staff" }) {
                     <td className="px-3 py-2.5 font-mono text-xs text-body">{r.out ? fmtTime(r.out) : "—"}</td>
                     <td className="px-3 py-2.5 font-mono text-xs text-body">{minutesIn(r) ? fmtHours(minutesIn(r)) : "—"}</td>
                     <td className="px-4 py-2.5 text-right">
-                      <StatusPill status={r.status} extra={r.status === "late" ? `+${r.minutesLate}m` : undefined} />
+                      <DayPills r={r} />
                     </td>
                   </tr>
                 ))}

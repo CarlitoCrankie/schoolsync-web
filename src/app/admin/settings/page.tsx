@@ -7,6 +7,11 @@ import { useAdmin } from "@/features/admin/AdminContext";
 import { api, type Rule } from "@/features/school/api";
 import { cn } from "@/lib/utils";
 
+const addMinutes = (hhmm: string, n: number) => {
+  const t = (Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5)) + n) % 1440;
+  const h = Math.floor(t / 60);
+  return `${h % 12 || 12}:${String(t % 60).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 type Settings = {
   institution: { name: string; type: string; city: string | null; phone: string | null; email: string | null; contact_person: string | null; sms_enabled: boolean; email_enabled: boolean };
@@ -49,7 +54,7 @@ export default function SettingsPage() {
 
   if (!s || !notify) return <PageHeader eyebrow="Settings" title="Settings" sub={err || "Loading…"} />;
   const r = rules[who];
-  const setR = (k: keyof Rule, v: string | number[]) => setRules((m) => ({ ...m, [who]: { ...m[who], [k]: v } }));
+  const setR = (k: keyof Rule, v: string | number | number[]) => setRules((m) => ({ ...m, [who]: { ...m[who], [k]: v } }));
   const ev = (e: string) => notify.notify_events.includes(e);
   const toggleEv = (e: string) => setNotify((n) => n && { ...n, notify_events: ev(e) ? n.notify_events.filter((x) => x !== e) : [...n.notify_events, e] });
 
@@ -80,7 +85,22 @@ export default function SettingsPage() {
                   <Field label="Leaving before this is early">
                     <input type="time" className={fieldClass} value={r.early_exit_before} onChange={(e) => setR("early_exit_before", e.target.value)} />
                   </Field>
+                  <Field label="Leaving late: minutes after closing" hint={`Leaving after ${addMinutes(r.end_time, r.leave_late_grace_minutes ?? 30)} counts as left late`}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={240}
+                      step={5}
+                      className={fieldClass}
+                      value={r.leave_late_grace_minutes ?? 30}
+                      onChange={(e) => setR("leave_late_grace_minutes", Math.max(0, Math.min(240, Number(e.target.value) || 0)))}
+                    />
+                  </Field>
                 </div>
+                <p className="text-xs text-muted">
+                  Arriving before the doors-open time shows as <strong className="text-heading">early</strong>. Anyone who scanned in but not out shows{" "}
+                  <strong className="text-heading">no check-out</strong> from an hour after closing.
+                </p>
                 <div>
                   <p className="mb-1.5 text-[12px] font-semibold text-body">School days</p>
                   <div className="flex flex-wrap gap-1.5">
@@ -96,7 +116,20 @@ export default function SettingsPage() {
                     ))}
                   </div>
                 </div>
-                <Button icon={Save} onClick={() => save("School times", () => api(`/school/rules/${who}`, { method: "PATCH", body: r }))}>
+                <Button
+                  icon={Save}
+                  onClick={() =>
+                    save("School times", () =>
+                      api(`/school/rules/${who}`, {
+                        method: "PATCH",
+                        body: {
+                          start_time: r.start_time, late_after: r.late_after, end_time: r.end_time, early_exit_before: r.early_exit_before,
+                          working_days: r.working_days, leave_late_grace_minutes: r.leave_late_grace_minutes ?? 30,
+                        },
+                      }),
+                    )
+                  }
+                >
                   Save times
                 </Button>
               </>

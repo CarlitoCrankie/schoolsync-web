@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CalendarOff, ChevronLeft, ChevronRight, ClipboardList, Phone, Search } from "lucide-react";
-import { EmptyState, PageHeader, Panel, Segmented, StatusPill, fieldClass } from "@/components/app/ui";
+import { DayPills, EmptyState, PageHeader, Panel, Segmented, fieldClass } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
 import { api, clock, fullName, type Day } from "@/features/school/api";
-import type { DayStatus } from "@/features/demo/data";
+import { FILTERS, matches, type PillStatus } from "@/features/attendance/status";
 import { fmtDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -21,7 +21,7 @@ export default function AttendancePage() {
   const [day, setDay] = useState<Day | null>(null);
   const [err, setErr] = useState("");
   const [type, setType] = useState<"student" | "staff">("student");
-  const [status, setStatus] = useState<"all" | DayStatus>("all");
+  const [status, setStatus] = useState<"all" | PillStatus>("all");
   const [group, setGroup] = useState("all");
   const [q, setQ] = useState("");
 
@@ -47,9 +47,10 @@ export default function AttendancePage() {
   const rows = useMemo(() => (day?.rows ?? []).filter((r) => r.person_type === type), [day, type]);
   const groups = useMemo(() => [...new Set(rows.map((r) => r.grade_class).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, "en", { numeric: true })), [rows]);
   const shown = rows.filter(
-    (r) => (status === "all" || r.status === status) && (group === "all" || r.grade_class === group) && `${fullName(r)} ${r.unique_code} ${r.badge ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()),
+    (r) => matches(r, status) && (group === "all" || r.grade_class === group) && `${fullName(r)} ${r.unique_code} ${r.badge ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()),
   );
   const c = day?.counts[type];
+  const inGroup = rows.filter((r) => group === "all" || r.grade_class === group);
   const isToday = date === (day?.today ?? todayKey);
 
   return (
@@ -57,7 +58,7 @@ export default function AttendancePage() {
       <PageHeader
         eyebrow="Attendance"
         title="Register"
-        sub="Who came in, when, and who is missing. Absent means no scan by the late time."
+        sub="Who came in, when, and who is missing. Early is before the start time; left late is well after closing; no check-out means they never scanned out."
         actions={
           <div className="flex items-center gap-2">
             <button className="rounded-xl border border-line p-2 text-body hover:bg-subtle" onClick={() => setDate((d) => shift(d, -1))} aria-label="Previous day">
@@ -74,16 +75,7 @@ export default function AttendancePage() {
 
       {c && (
         <div className="mb-5 flex flex-wrap gap-2">
-          {(
-            [
-              ["all", `Everyone · ${c.total}`],
-              ["present", `On time · ${c.present}`],
-              ["late", `Late · ${c.late}`],
-              ["left_early", `Left early · ${c.left_early}`],
-              ["absent", `Absent · ${c.absent}`],
-              ["not_yet", `Not in yet · ${c.not_yet}`],
-            ] as const
-          ).map(([v, l]) => (
+          {([["all", `Everyone · ${inGroup.length}`] as const, ...FILTERS.map((f) => [f.value, `${f.label} · ${inGroup.filter((r) => matches(r, f.value)).length}`] as const)]).map(([v, l]) => (
             <button key={v} onClick={() => setStatus(v)} className={cn("rounded-full border px-3 py-1 text-xs font-semibold transition-colors", status === v ? "border-[color:var(--brand-fg)] bg-[color:var(--brand-fg)]/10 text-heading" : "border-line text-muted hover:bg-subtle")}>
               {l}
             </button>
@@ -149,7 +141,7 @@ export default function AttendancePage() {
                     <td className="px-3 py-2.5 font-mono text-xs text-heading">{clock(r.first_in)}</td>
                     <td className="px-3 py-2.5 font-mono text-xs text-body">{clock(r.last_out)}</td>
                     <td className="px-3 py-2.5">
-                      <StatusPill status={r.status} extra={r.status === "late" && r.minutes_late ? `${r.minutes_late} min` : undefined} />
+                      <DayPills r={r} />
                     </td>
                     <td className="px-5 py-2.5 text-right">
                       {r.status === "absent" && r.parent_phone && (

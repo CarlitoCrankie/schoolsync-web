@@ -2,19 +2,27 @@
 
 import { motion } from "motion/react";
 import { ArrowDownLeft, ArrowUpRight, Clock, MapPin } from "lucide-react";
-import { StatusPill } from "@/components/app/ui";
-import type { DayRecord, DayStatus } from "@/features/demo/data";
+import { DayPills } from "@/components/app/ui";
+import type { DayRecord } from "@/features/attendance/status";
 import { fmtDate, fmtHours, fmtTime, fromKey, toMinutes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export const statusColor: Record<DayStatus, string> = {
-  present: "bg-emerald-500",
-  late: "bg-amber-500",
-  left_early: "bg-orange-400",
-  absent: "bg-rose-500",
-  not_yet: "bg-line-strong",
-  no_school: "bg-subtle",
-};
+/** One colour per day for calendars: what stands out most (absent, left early, late, early, then on time). */
+export const LEGEND: [string, string][] = [
+  ["bg-sky-500", "Early"],
+  ["bg-emerald-500", "On time"],
+  ["bg-amber-500", "Late"],
+  ["bg-orange-400", "Left early"],
+  ["bg-rose-500", "Absent"],
+];
+export function dayColor(r: Pick<DayRecord, "status" | "arrival" | "departure">): string {
+  if (r.status === "no_school") return "bg-subtle";
+  if (r.status === "absent") return "bg-rose-500";
+  if (r.departure === "left_early") return "bg-orange-400";
+  if (r.arrival === "late") return "bg-amber-500";
+  if (r.arrival === "early") return "bg-sky-500";
+  return "bg-emerald-500";
+}
 
 export const minutesIn = (r: DayRecord) => (r.in && r.out ? toMinutes(r.out) - toMinutes(r.in) : 0);
 
@@ -44,7 +52,7 @@ export function DayTimeline({ rec, live }: { rec: DayRecord; live?: boolean }) {
           <span className="font-mono text-sm font-semibold text-heading">{fmtTime(e.time)}</span>
         </motion.li>
       ))}
-      {live && rec.in && !rec.out && (
+      {live && rec.in && !rec.out && rec.departure !== "no_checkout" && (
         <li className="relative flex items-center gap-3">
           <span className="relative z-10 flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-line-strong bg-card text-faint">
             <ArrowUpRight className="h-4 w-4" />
@@ -75,7 +83,7 @@ export function DayRow({ rec, showHours, index = 0 }: { rec: DayRecord; showHour
         )}
         {showHours && minutesIn(rec) > 0 && <span className="ml-2 text-muted">· {fmtHours(minutesIn(rec))}</span>}
       </div>
-      <StatusPill status={rec.status} extra={rec.status === "late" ? `+${rec.minutesLate}m` : undefined} />
+      <DayPills r={rec} />
     </motion.li>
   );
 }
@@ -117,7 +125,7 @@ export function AttendanceCalendar({ records }: { records: DayRecord[] }) {
                     className={cn("relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-semibold", off ? "text-faint" : "bg-card-muted text-heading ring-1 ring-line")}
                   >
                     {day}
-                    {!off && <span className={cn("mt-0.5 h-1.5 w-1.5 rounded-full", statusColor[r.status])} />}
+                    {!off && <span className={cn("mt-0.5 h-1.5 w-1.5 rounded-full", dayColor(r))} />}
                   </motion.div>
                 );
               })}
@@ -126,16 +134,9 @@ export function AttendanceCalendar({ records }: { records: DayRecord[] }) {
         );
       })}
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
-        {(
-          [
-            ["present", "On time"],
-            ["late", "Late"],
-            ["left_early", "Left early"],
-            ["absent", "Absent"],
-          ] as const
-        ).map(([s, l]) => (
-          <span key={s} className="flex items-center gap-1.5">
-            <span className={cn("h-2 w-2 rounded-full", statusColor[s])} /> {l}
+        {LEGEND.map(([c, l]) => (
+          <span key={l} className="flex items-center gap-1.5">
+            <span className={cn("h-2 w-2 rounded-full", c)} /> {l}
           </span>
         ))}
       </div>

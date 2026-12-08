@@ -8,7 +8,8 @@ import { PortalShell, type PortalTab } from "@/components/app/PortalShell";
 import { Modal, ToastProvider } from "@/components/app/ui";
 import { inputClass, PrimaryButton, Banner } from "@/features/auth/ui";
 import type { Institution } from "@/features/auth/data";
-import type { DayRecord, Rules } from "@/features/demo/data";
+import type { Rules } from "@/features/demo/data";
+import type { DayRecord } from "@/features/attendance/status";
 import { ApiError, api, toInstitution, type PublicInstitution } from "@/features/school/api";
 import { useNow } from "@/features/session/session";
 import { cn } from "@/lib/utils";
@@ -127,8 +128,12 @@ export function PortalLayout({ role, children: page }: { role: "parent" | "staff
     initials: name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase(),
   };
   const rules: Rules = rec.rules ?? { start: "07:30", late: "08:00", end: "14:30", earlyExit: "14:00" };
-  const history: DayRecord[] = rec.history.map((h) => ({ ...h, personId: p.id }));
-  const record = (date: string): DayRecord => history.find((h) => h.date === date) ?? { personId: p.id, date, status: "no_school", minutesLate: 0 };
+  const all: DayRecord[] = rec.history.map((h) => ({ ...h, personId: p.id }));
+  const record = (date: string): DayRecord => all.find((h) => h.date === date) ?? { personId: p.id, date, status: "no_school", minutesLate: 0 };
+  // Today only counts as absent in totals and history once the late time has passed; before that they may still come.
+  const lateAt = Number(rules.late.slice(0, 2)) * 60 + Number(rules.late.slice(3, 5));
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const history = all.filter((h) => !(h.date === rec.today && h.status === "absent" && nowMin <= lateAt));
 
   const base = `/${role}`;
   const tabs: PortalTab[] =

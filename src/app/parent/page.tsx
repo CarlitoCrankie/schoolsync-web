@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { motion } from "motion/react";
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Moon, Phone, Sparkles } from "lucide-react";
-import { Avatar, Panel, PanelHeader, StatusPill } from "@/components/app/ui";
+import { Avatar, DayPills, Panel, PanelHeader } from "@/components/app/ui";
 import { Ring } from "@/components/app/charts";
 import { usePortal } from "@/features/portal/PortalContext";
 import { DayRow, DayTimeline, MiniStat } from "@/features/portal/widgets";
-import { tally } from "@/features/demo/data";
+import { tally } from "@/features/attendance/status";
 import { fmtDate, fmtTime, toMinutes, nowMinutes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -17,27 +17,28 @@ export default function ParentHome() {
   const rec = record(dayKey);
   const recent = history.slice(0, 21).filter((r) => r.status !== "no_school" && r.date !== dayKey).slice(0, 5);
   const term = tally(history);
-  const beforeLate = isWorkingDay && nowMinutes(now) < toMinutes(rules.late);
+  const beforeLate = isWorkingDay && dayKey === todayKey && nowMinutes(now) <= toMinutes(rules.late);
+  const waiting = rec.status === "absent" && beforeLate; // no scan yet, but there's still time
 
   const hero = (() => {
     if (!isWorkingDay)
       return { tone: "slate", icon: Moon, title: "No school today", body: `Here's ${first}'s last school day, ${fmtDate(dayKey, { weekday: "long", day: "numeric", month: "short" })}.` };
-    switch (rec.status) {
-      case "not_yet":
-        return beforeLate
-          ? { tone: "slate", icon: Clock, title: `${first} hasn't checked in yet`, body: `School starts at ${fmtTime(rules.start)}. Arrivals after ${fmtTime(rules.late)} are marked late.` }
-          : { tone: "amber", icon: Clock, title: `${first} hasn't checked in yet`, body: `It's past ${fmtTime(rules.late)}. If you weren't expecting this, please contact the school.` };
-      case "absent":
-        return { tone: "rose", icon: AlertTriangle, title: `${first} hasn't checked in today`, body: `No check-in by the ${fmtTime(rules.late)} cut-off. If ${first} is unwell or away, please let the school know.` };
-      case "late":
-        return { tone: "amber", icon: Clock, title: `${first} arrived late`, body: `Checked in at ${fmtTime(rec.in)}, ${rec.minutesLate} min after ${fmtTime(rules.late)}.` };
-      case "left_early":
-        return { tone: "amber", icon: Clock, title: `${first} left early`, body: `Checked out at ${fmtTime(rec.out)}, before the ${fmtTime(rules.earlyExit)} early-exit time.` };
-      default:
-        return rec.out
-          ? { tone: "emerald", icon: CheckCircle2, title: `${first} has left school`, body: `In at ${fmtTime(rec.in)}, out at ${fmtTime(rec.out)}.` }
-          : { tone: "emerald", icon: CheckCircle2, title: `${first} is in school`, body: `Checked in on time at ${fmtTime(rec.in)}.` };
-    }
+    if (waiting)
+      return { tone: "slate", icon: Clock, title: `${first} hasn't checked in yet`, body: `School starts at ${fmtTime(rules.start)}. Arrivals after ${fmtTime(rules.late)} are marked late.` };
+    if (rec.status === "absent")
+      return { tone: "rose", icon: AlertTriangle, title: `${first} is absent`, body: `No check-in by the ${fmtTime(rules.late)} cut-off. If ${first} is unwell or away, please let the school know.` };
+    const arrived =
+      rec.arrival === "late" ? `Arrived late at ${fmtTime(rec.in)}, ${rec.minutesLate} min after ${fmtTime(rules.late)}.`
+      : rec.arrival === "early" ? `Arrived early at ${fmtTime(rec.in)}, before the ${fmtTime(rules.start)} start.`
+      : `Arrived on time at ${fmtTime(rec.in)}.`;
+    if (rec.departure === "left_early")
+      return { tone: "amber", icon: Clock, title: `${first} left early`, body: `Checked out at ${fmtTime(rec.out)}, before the ${fmtTime(rules.earlyExit)} early-exit time.` };
+    if (rec.departure === "no_checkout")
+      return { tone: "amber", icon: AlertTriangle, title: `${first} didn't check out`, body: `${arrived} There's no check-out scan, so we can't confirm when ${first} left. Ask the school if you're unsure.` };
+    if (rec.departure === "left_late")
+      return { tone: "amber", icon: Clock, title: `${first} left late`, body: `${arrived} Checked out at ${fmtTime(rec.out)}, well after the ${fmtTime(rules.end)} closing time.` };
+    if (rec.out) return { tone: "emerald", icon: CheckCircle2, title: `${first} has left school`, body: `In at ${fmtTime(rec.in)}, out at ${fmtTime(rec.out)}.` };
+    return { tone: rec.arrival === "late" ? "amber" : "emerald", icon: rec.arrival === "late" ? Clock : CheckCircle2, title: rec.arrival === "late" ? `${first} arrived late` : `${first} is in school`, body: arrived };
   })();
 
   const toneCls: Record<string, string> = {
@@ -71,7 +72,7 @@ export default function ParentHome() {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="font-display text-lg font-bold text-heading">{hero.title}</p>
-                {isWorkingDay && rec.status !== "not_yet" && <StatusPill status={rec.status} />}
+                {isWorkingDay && !waiting && <DayPills r={rec} />}
               </div>
               <p className="mt-0.5 text-sm text-muted">{hero.body}</p>
             </div>
@@ -81,7 +82,7 @@ export default function ParentHome() {
               <DayTimeline rec={rec} live={isWorkingDay} />
             </div>
           )}
-          {(rec.status === "absent" || (rec.status === "not_yet" && !beforeLate)) && (
+          {rec.status === "absent" && !waiting && (
             <a href={`tel:${inst.contact.phone.replace(/\s/g, "")}`} className="mt-5 flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold text-white" style={{ background: "var(--brand-strong)" }}>
               <Phone className="h-4 w-4" /> Call the school
             </a>
@@ -100,7 +101,7 @@ export default function ParentHome() {
         <div className="flex items-center gap-5 p-5">
           <Ring value={term.rate} size={88} stroke={8} />
           <div className="grid flex-1 grid-cols-3 gap-2">
-            <MiniStat label="On time" value={term.present} tone="text-emerald-600 dark:text-emerald-400" />
+            <MiniStat label="On time" value={term.onTime + term.early} tone="text-emerald-600 dark:text-emerald-400" />
             <MiniStat label="Late" value={term.late} tone="text-amber-600 dark:text-amber-400" />
             <MiniStat label="Absent" value={term.absent} tone="text-rose-600 dark:text-rose-400" />
           </div>

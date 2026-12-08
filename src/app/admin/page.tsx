@@ -20,7 +20,7 @@ export default function AdminOverview() {
     );
   }
   const s = o.counts.student;
-  const in_ = s.present + s.late + s.left_early;
+  const in_ = s.present;
   const rule = o.rules.student;
   const pcs = o.sites;
   const pcProblem = pcs.find((p) => p.health !== "online");
@@ -51,12 +51,12 @@ export default function AdminOverview() {
         <StatCard index={2} label="Late" value={s.late} icon={Clock} tone="amber" sub={rule ? `after ${fmtTime(rule.late_after)}` : undefined} />
         <StatCard
           index={3}
-          label={s.not_yet && !s.absent ? "Not in yet" : "Absent"}
-          value={s.absent || s.not_yet}
+          label="Absent"
+          value={s.absent}
           icon={s.absent ? UserX : CalendarOff}
           tone={s.absent ? "rose" : "slate"}
           valueClass={s.absent ? "text-rose-600 dark:text-rose-400" : undefined}
-          sub={s.absent ? "no scan by the late time" : rule ? `counted absent after ${fmtTime(rule.late_after)}` : undefined}
+          sub="no scan yet today"
         />
       </div>
 
@@ -102,11 +102,13 @@ export default function AdminOverview() {
             <div className="grid grid-cols-2 gap-3 p-4 text-sm">
               {(
                 [
-                  ["On time", s.present, o.counts.staff.present],
+                  ["Early", s.early, o.counts.staff.early],
+                  ["On time", s.on_time, o.counts.staff.on_time],
                   ["Late", s.late, o.counts.staff.late],
-                  ["Left early", s.left_early, o.counts.staff.left_early],
                   ["Absent", s.absent, o.counts.staff.absent],
-                  ["Not in yet", s.not_yet, o.counts.staff.not_yet],
+                  ["Left early", s.left_early, o.counts.staff.left_early],
+                  ["Left late", s.left_late, o.counts.staff.left_late],
+                  ["No check-out", s.no_checkout, o.counts.staff.no_checkout],
                 ] as const
               ).map(([l, a, b]) => (
                 <div key={l} className="flex items-center justify-between rounded-xl bg-card-muted px-3 py-2 ring-1 ring-line">
