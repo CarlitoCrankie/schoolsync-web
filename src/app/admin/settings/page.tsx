@@ -145,7 +145,7 @@ export default function SettingsPage() {
                 [
                   ["check_in", "When their child arrives"],
                   ["check_out", "When their child leaves"],
-                  ["absent", "When their child hasn't arrived by the late time"],
+                  ["absent", "When their child doesn't come to school at all (sent at closing time)"],
                 ] as const
               ).map(([k, l]) => (
                 <label key={k} className="flex cursor-pointer items-center gap-2.5">
