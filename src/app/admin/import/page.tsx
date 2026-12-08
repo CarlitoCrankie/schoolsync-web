@@ -7,8 +7,11 @@ import { useAdmin } from "@/features/admin/AdminContext";
 import { api } from "@/features/school/api";
 import { readSheet } from "@/lib/sheet";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 
-type Target = "" | "badge" | "code" | "name" | "first_name" | "last_name" | "type" | "class" | "title" | "parent_name" | "parent_phone" | "parent_email" | "relationship";
+type Target =
+  | "" | "badge" | "code" | "name" | "first_name" | "last_name" | "type" | "class" | "title"
+  | "parent_name" | "parent_phone" | "parent_email" | "relationship" | "parent2_name" | "parent2_phone" | "parent2_email" | "relationship2";
 const TARGETS: { value: Target; label: string; guess: RegExp }[] = [
   { value: "", label: "Ignore this column", guess: /^$/ },
   { value: "badge", label: "Scanner badge number", guess: /^(badge|badge ?(no|number)|serial ?(no|number)?|s\/?n|no\.?|user ?id|enroll(ment)? ?(no|number)?)$/i },
@@ -19,14 +22,19 @@ const TARGETS: { value: Target; label: string; guess: RegExp }[] = [
   { value: "type", label: "Student or staff", guess: /^(type|category)$/i },
   { value: "class", label: "Class", guess: /^(class|grade|form|level|stream)$/i },
   { value: "title", label: "Staff role", guess: /^(role|title|position|job)$/i },
-  { value: "parent_name", label: "Parent name", guess: /^(parent|guardian|parent ?name|guardian ?name|father|mother)$/i },
-  { value: "parent_phone", label: "Parent phone", guess: /(phone|mobile|tel|contact)/i },
-  { value: "parent_email", label: "Parent email", guess: /(e-?mail)/i },
-  { value: "relationship", label: "Relationship", guess: /^(relationship|relation)$/i },
+  { value: "parent_name", label: "Parent 1 name", guess: /^(parent|guardian|(parent|guardian) ?1? ?name|father|mother)$/i },
+  { value: "parent_phone", label: "Parent 1 phone", guess: /^(?!.*\b2\b).*(phone|mobile|tel|contact)/i },
+  { value: "parent_email", label: "Parent 1 email", guess: /^(?!.*\b2\b).*(e-?mail)/i },
+  { value: "relationship", label: "Parent 1 relationship", guess: /^((parent|guardian) ?1 ?)?(relationship|relation)$/i },
+  { value: "parent2_name", label: "Parent 2 name", guess: /^(parent|guardian) ?2 ?name$/i },
+  { value: "parent2_phone", label: "Parent 2 phone", guess: /^(parent|guardian) ?2 .*(phone|mobile|tel)/i },
+  { value: "parent2_email", label: "Parent 2 email", guess: /^(parent|guardian) ?2 .*e-?mail/i },
+  { value: "relationship2", label: "Parent 2 relationship", guess: /^(parent|guardian) ?2 ?(relationship|relation)$/i },
 ];
-type Result = { updated: number; not_found: number; errors: number; dry_run?: boolean; results: { row: number; status: "updated" | "not_found" | "error"; person?: string; message?: string }[] };
-
-const TEMPLATE = "Badge,Student ID,Name,Class,Parent name,Parent phone,Parent email,Relationship\n1,STU001,Ama Mensah,JHS 1A,Yaw Mensah,024 123 4567,yaw@example.com,Father\n";
+type Result = {
+  updated: number; unchanged: number; not_found: number; errors: number; dry_run?: boolean;
+  results: { row: number; status: "updated" | "unchanged" | "not_found" | "error"; person?: string; changes?: string[]; message?: string }[];
+};
 
 export default function ImportPage() {
   const { refresh } = useAdmin();
@@ -98,21 +106,25 @@ export default function ImportPage() {
       <PageHeader
         eyebrow="Import"
         title="Import details"
-        sub="Fill in classes and parent contacts for many people at once from Excel or CSV. People themselves come from the scanner; this only completes their details."
+        sub="Fill in or correct classes, names and parent contacts for many people at once from Excel or CSV. People themselves come from the scanner; this only changes their details."
         actions={
-          <a href={`data:text/csv;charset=utf-8,${encodeURIComponent(TEMPLATE)}`} download="diamondattendance-details-template.csv">
+          <Link href="/admin/people">
             <Button variant="secondary" icon={Download}>
-              Template
+              Export from People
             </Button>
-          </a>
+          </Link>
         }
       />
+      <p className="mb-4 max-w-3xl text-sm text-muted">
+        Easiest: on the People page, tick the people you want (or none for everyone), press <strong className="text-heading">Export</strong>, fix or fill in the
+        sheet in Excel, and upload it here. Export a fresh copy each time: an old file can undo changes made since.
+      </p>
 
       <Panel className="mb-6">
         <label className="flex cursor-pointer flex-col items-center justify-center gap-2 px-6 py-10 text-center hover:bg-subtle/40">
           <FileSpreadsheet className="h-8 w-8 text-[color:var(--brand-fg)]" />
           <span className="font-semibold text-heading">{file || "Choose an Excel or CSV file"}</span>
-          <span className="text-xs text-muted">Rows are matched to people by badge number, then student/staff ID, then exact name. Nothing is saved until you press Save.</span>
+          <span className="text-xs text-muted">Rows are matched to people by badge number, then student/staff ID, then exact name. Blank cells change nothing. Nothing is saved until you press Save.</span>
           <input type="file" accept=".xlsx,.csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
         </label>
       </Panel>
@@ -165,8 +177,8 @@ export default function ImportPage() {
               <Button variant="secondary" disabled={busy || !canMatch} onClick={() => send(true)}>
                 Preview
               </Button>
-              <Button icon={Upload} disabled={busy || !canMatch || !result?.dry_run} onClick={() => send(false)}>
-                Save {result?.dry_run ? result.updated : ""} changes
+              <Button icon={Upload} disabled={busy || !canMatch || !result?.dry_run || !result.updated} onClick={() => send(false)}>
+                {result?.dry_run ? `Save ${result.updated} ${result.updated === 1 ? "change" : "changes"}` : "Save changes"}
               </Button>
             </div>
           </div>
@@ -177,21 +189,36 @@ export default function ImportPage() {
         <Panel>
           <PanelHeader
             title={result.dry_run ? "Preview: nothing saved yet" : "Saved"}
-            sub={`${result.updated} ${result.dry_run ? "will be updated" : "updated"} · ${result.not_found} not matched · ${result.errors} with problems`}
+            sub={`${result.updated} ${result.dry_run ? "will change" : "changed"} · ${result.unchanged} unchanged · ${result.not_found} not matched · ${result.errors} with problems`}
             right={result.dry_run ? <Pill tone="sky">Preview</Pill> : <Pill tone="emerald">Done</Pill>}
           />
-          {result.results.filter((r) => r.status !== "updated").length === 0 ? (
-            <EmptyState icon={Check} title="Every row matched someone" />
-          ) : (
-            <ul className="max-h-[360px] divide-y divide-line overflow-y-auto text-sm">
+          {result.results.some((r) => r.status === "error" || r.status === "not_found") && (
+            <ul className="divide-y divide-line border-b border-line text-sm">
               {result.results
-                .filter((r) => r.status !== "updated")
+                .filter((r) => r.status === "error" || r.status === "not_found")
                 .map((r) => (
                   <li key={r.row} className="flex items-start gap-3 px-5 py-2.5">
                     <AlertTriangle className={cn("mt-0.5 h-4 w-4 shrink-0", r.status === "error" ? "text-rose-500" : "text-amber-500")} />
                     <span>
                       <span className="font-mono text-xs text-muted">Row {r.row + headerRow + 1}</span> {r.person && <strong className="text-heading">{r.person}: </strong>}
                       {r.message}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          )}
+          {result.updated === 0 ? (
+            <EmptyState icon={Check} title={result.errors || result.not_found ? "Nothing else to change" : "Nothing to change"} body="Every matched row already has these details." />
+          ) : (
+            <ul className="max-h-[420px] divide-y divide-line overflow-y-auto text-sm">
+              {result.results
+                .filter((r) => r.status === "updated")
+                .map((r) => (
+                  <li key={r.row} className="flex items-start gap-3 px-5 py-2.5">
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                    <span className="min-w-0">
+                      <span className="font-mono text-xs text-muted">Row {r.row + headerRow + 1}</span> <strong className="text-heading">{r.person}</strong>
+                      <span className="block text-xs text-body">{r.changes?.join(" · ")}</span>
                     </span>
                   </li>
                 ))}

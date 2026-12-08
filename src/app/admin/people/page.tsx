@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Copy, Fingerprint, KeyRound, Mail, MessageSquareText, Pencil, Plus, Power, Printer, RotateCcw, Search, Trash2, UserMinus, Users } from "lucide-react";
+import { AlertTriangle, Check, Copy, Download, Fingerprint, Upload, KeyRound, Mail, MessageSquareText, Pencil, Plus, Power, Printer, RotateCcw, Search, Trash2, UserMinus, Users } from "lucide-react";
 import { Button, EmptyState, Field, Modal, PageHeader, Panel, PanelHeader, Pill, Segmented, fieldClass, useToast } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
 import { ApiError, ago, api, fullName, type Person, type ScannerSync } from "@/features/school/api";
 import { useQueryParam } from "@/lib/useQuery";
+import { exportPeople } from "@/features/admin/peopleSheet";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 type Tab = "all" | "student" | "staff" | "needs" | "removed";
@@ -13,7 +15,7 @@ type Tab = "all" | "student" | "staff" | "needs" | "removed";
 const MISSING: Record<string, string> = { class: "Class", parent_contact: "Parent contact", role: "Role" };
 
 export default function PeoplePage() {
-  const { nouns, now, refresh } = useAdmin();
+  const { nouns, now, refresh, inst, todayKey } = useAdmin();
   const toast = useToast();
   const [people, setPeople] = useState<Person[] | null>(null);
   const [sync, setSync] = useState<ScannerSync | null>(null);
@@ -24,6 +26,7 @@ export default function PeoplePage() {
   const [editing, setEditing] = useState<Person | null>(null);
   const [removing, setRemoving] = useState<Person | null>(null);
   const [signIn, setSignIn] = useState<Person | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const filter = useQueryParam("filter");
   useEffect(() => {
     if (filter === "needs") setTab("needs");
@@ -59,6 +62,25 @@ export default function PeoplePage() {
     const hay = `${fullName(p)} ${p.unique_code} ${p.badge ?? ""} ${p.grade_class ?? ""} ${p.guardians.map((g) => `${g.name} ${g.phone ?? ""}`).join(" ")}`.toLowerCase();
     return hay.includes(q.trim().toLowerCase());
   });
+  const picked = list.filter((p) => selected.has(p.id));
+  const exportList = picked.length ? picked : shown.filter((p) => p.status === "active");
+  const allShownPicked = shown.length > 0 && shown.every((p) => selected.has(p.id));
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const toggleShown = () =>
+    setSelected((s) => {
+      const n = new Set(s);
+      for (const p of shown) {
+        if (allShownPicked) n.delete(p.id);
+        else n.add(p.id);
+      }
+      return n;
+    });
   const answers = (sync?.still_on_scanner.length ?? 0) + (sync?.missing_from_scanner.length ?? 0);
 
   async function act(fn: () => Promise<unknown>, msg: string) {
@@ -76,6 +98,25 @@ export default function PeoplePage() {
         eyebrow="People"
         title="People"
         sub="Everyone registered on your scanner. New people appear here automatically when they're added in ZKTime; fill in their class and parent contacts."
+        actions={
+          <>
+            <Link href="/admin/import">
+              <Button variant="secondary" icon={Upload}>
+                Upload changes
+              </Button>
+            </Link>
+            <Button
+              icon={Download}
+              disabled={!exportList.length}
+              onClick={() => {
+                exportPeople(exportList, inst.name, todayKey);
+                toast(`${exportList.length} ${exportList.length === 1 ? "person" : "people"} exported. Edit the file, then upload it under Import details.`);
+              }}
+            >
+              {picked.length ? `Export ${picked.length} selected` : `Export ${exportList.length === active.length ? "all" : exportList.length}`}
+            </Button>
+          </>
+        }
       />
       {err && <p className="mb-4 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{err}</p>}
 
@@ -131,6 +172,14 @@ export default function PeoplePage() {
               ))}
             </select>
           )}
+          {picked.length > 0 && (
+            <span className="flex items-center gap-2 rounded-full bg-[color:var(--brand-fg)]/10 px-3 py-1 text-xs font-semibold text-heading">
+              {picked.length} selected
+              <button type="button" className="text-muted hover:text-heading hover:underline" onClick={() => setSelected(new Set())}>
+                Clear
+              </button>
+            </span>
+          )}
           <Segmented
             layoutId="people-tab"
             value={tab}
@@ -157,7 +206,12 @@ export default function PeoplePage() {
             <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
-                  <th className="px-5 py-2.5 font-semibold">Name</th>
+                  <th className="w-10 py-2.5 pl-5">
+                    {tab !== "removed" && (
+                      <input type="checkbox" aria-label="Select everyone shown" className="h-4 w-4 accent-[color:var(--brand-fg)]" checked={allShownPicked} onChange={toggleShown} />
+                    )}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold">Name</th>
                   <th className="px-3 py-2.5 font-semibold">ID · badge</th>
                   <th className="px-3 py-2.5 font-semibold">{nouns.group} / role</th>
                   <th className="px-3 py-2.5 font-semibold">Parent / guardian</th>
@@ -166,8 +220,13 @@ export default function PeoplePage() {
               </thead>
               <tbody className="divide-y divide-line">
                 {shown.map((p) => (
-                  <tr key={p.id} className="hover:bg-subtle/60">
-                    <td className="px-5 py-2.5">
+                  <tr key={p.id} className={cn("hover:bg-subtle/60", selected.has(p.id) && "bg-[color:var(--brand-fg)]/[0.06]")}>
+                    <td className="py-2.5 pl-5">
+                      {p.status === "active" && (
+                        <input type="checkbox" aria-label={`Select ${fullName(p)}`} className="h-4 w-4 accent-[color:var(--brand-fg)]" checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5">
                       <p className="font-semibold text-heading">{fullName(p)}</p>
                       <p className="text-xs text-muted">
                         {p.person_type === "student" ? nouns.student.replace(/^./, (c) => c.toUpperCase()) : "Staff"}
