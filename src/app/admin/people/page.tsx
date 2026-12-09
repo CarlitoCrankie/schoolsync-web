@@ -597,6 +597,8 @@ function StaffSignIn({ person, onClose, onChanged }: { person: Person; onClose: 
   const { now } = useAdmin();
   const [email, setEmail] = useState(person.sign_in?.login.includes("@") ? person.sign_in.login : "");
   const [link, setLink] = useState("");
+  const [sendEmail, setSendEmail] = useState(true);
+  const [mailed, setMailed] = useState<{ ok: boolean; error?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
@@ -614,6 +616,11 @@ function StaffSignIn({ person, onClose, onChanged }: { person: Person; onClose: 
         </p>
         {link ? (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+            {mailed && (
+              <p className={cn("mb-2 text-xs font-semibold", mailed.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300")}>
+                {mailed.ok ? `Emailed to ${email.trim()}. You can also send the link yourself:` : `Couldn't email it (${mailed.error}). Send the link yourself:`}
+              </p>
+            )}
             <p className="break-all font-mono text-[11.5px] text-heading">{link}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
@@ -636,6 +643,7 @@ function StaffSignIn({ person, onClose, onChanged }: { person: Person; onClose: 
             <p className="mt-2 text-xs text-amber-800 dark:text-amber-200/80">Works once, for 7 days. Send it only to {person.first_name}.</p>
           </div>
         ) : (
+          <div className="space-y-2">
           <div className="flex gap-2">
             <input className={fieldClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Their email" />
             <Button
@@ -645,8 +653,12 @@ function StaffSignIn({ person, onClose, onChanged }: { person: Person; onClose: 
                 setBusy(true);
                 setErr("");
                 try {
-                  const r = await api<{ invite_url: string }>(`/school/people/${person.id}/staff-login`, { method: "POST", body: { email: email.trim() } });
+                  const r = await api<{ invite_url: string; emailed?: boolean; email_error?: string }>(`/school/people/${person.id}/staff-login`, {
+                    method: "POST",
+                    body: { email: email.trim(), send_email: sendEmail },
+                  });
                   setLink(r.invite_url);
+                  setMailed(sendEmail ? { ok: !!r.emailed, error: r.email_error } : null);
                   onChanged();
                 } catch (e) {
                   const c = (e as ApiError).code;
@@ -657,6 +669,11 @@ function StaffSignIn({ person, onClose, onChanged }: { person: Person; onClose: 
             >
               {s ? "New link" : "Invite"}
             </Button>
+          </div>
+            <label className="flex items-center gap-2 text-xs text-body">
+              <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-fg)]" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+              Email the link to them
+            </label>
           </div>
         )}
         {s && !link && <p className="text-xs text-muted">A new link replaces their current password; they choose a new one.</p>}

@@ -28,7 +28,8 @@ export default function ConsoleUsers() {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [link, setLink] = useState<{ url: string; expires: string; who: string } | null>(null);
+  const [link, setLink] = useState<{ url: string; expires: string; who: string; mailed?: { ok: boolean; to: string; error?: string } | null } | null>(null);
+  const [sendEmail, setSendEmail] = useState(true);
   const [resend, setResend] = useState<Owner | null>(null);
   const [err, setErr] = useState("");
 
@@ -64,7 +65,7 @@ export default function ConsoleUsers() {
         }
       />
       <div className="max-w-3xl space-y-4">
-        {link && <InviteBox url={link.url} expires={link.expires} who={link.who} message={MESSAGE} />}
+        {link && <InviteBox url={link.url} expires={link.expires} who={link.who} mailed={link.mailed} message={MESSAGE} />}
         <Panel>
           <PanelHeader title="Who has access" sub="Each person has their own password and authenticator app" right={<UsersRound className="h-4 w-4 text-faint" />} />
           <div className="divide-y divide-line">
@@ -123,8 +124,11 @@ export default function ConsoleUsers() {
               disabled={busy || name.trim().length < 2 || !/\S+@\S+\.\S+/.test(email) || !/^\d{6}$/.test(code.replace(/\s/g, ""))}
               onClick={() =>
                 run(async () => {
-                  const r = await api<{ invite_url: string; expires_at: string }>("/platform/owners", { method: "POST", body: { name: name.trim(), email: email.trim(), code: code.replace(/\s/g, "") } });
-                  setLink({ url: r.invite_url, expires: r.expires_at, who: name.trim() });
+                  const r = await api<{ invite_url: string; expires_at: string; emailed?: boolean; email_error?: string }>("/platform/owners", {
+                    method: "POST",
+                    body: { name: name.trim(), email: email.trim(), code: code.replace(/\s/g, ""), send_email: sendEmail },
+                  });
+                  setLink({ url: r.invite_url, expires: r.expires_at, who: name.trim(), mailed: sendEmail ? { ok: !!r.emailed, to: email.trim(), error: r.email_error } : null });
                   setAdding(false);
                   setName("");
                   setEmail("");
@@ -145,6 +149,10 @@ export default function ConsoleUsers() {
             <p className="mb-1.5 text-[12px] font-semibold text-heading">Confirm it&apos;s you</p>
             <input className={fieldClass + " font-mono tracking-widest"} inputMode="numeric" maxLength={7} value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code from your app" />
           </div>
+          <label className="flex items-center gap-2 text-xs text-body">
+            <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-fg)]" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+            Email the invite link to them (it shows here too)
+          </label>
           {err && <p className="text-xs text-rose-600 dark:text-rose-400">{message(err)}</p>}
         </div>
       </Modal>
@@ -162,8 +170,11 @@ export default function ConsoleUsers() {
             <Button
               onClick={() =>
                 run(async () => {
-                  const r = await api<{ invite_url: string; expires_at: string }>(`/platform/owners/${resend!.id}/invite`, { method: "POST", body: {} });
-                  setLink({ url: r.invite_url, expires: r.expires_at, who: resend!.name ?? resend!.email });
+                  const r = await api<{ invite_url: string; expires_at: string; emailed?: boolean; email_error?: string }>(`/platform/owners/${resend!.id}/invite`, {
+                    method: "POST",
+                    body: { send_email: sendEmail },
+                  });
+                  setLink({ url: r.invite_url, expires: r.expires_at, who: resend!.name ?? resend!.email, mailed: sendEmail ? { ok: !!r.emailed, to: resend!.email, error: r.email_error } : null });
                   setResend(null);
                 })
               }

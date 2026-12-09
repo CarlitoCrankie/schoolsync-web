@@ -277,7 +277,9 @@ function AdminsTab({ inst }: { inst: ApiInstitution }) {
   const [admins, setAdmins] = useState<Admin[] | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [link, setLink] = useState<{ url: string; expires: string; who: string } | null>(null);
+  type Link = { url: string; expires: string; who: string; mailed?: { ok: boolean; to: string; error?: string } | null };
+  const [link, setLink] = useState<Link | null>(null);
+  const [sendEmail, setSendEmail] = useState(true);
   const [resend, setResend] = useState<Admin | null>(null);
   const [err, setErr] = useState("");
 
@@ -303,7 +305,7 @@ function AdminsTab({ inst }: { inst: ApiInstitution }) {
       <p className="text-sm text-muted">
         School admins sign in at diamondattendance.com with their email, their own password and an authenticator app. You send them a one-time link; nobody else ever sees their password.
       </p>
-      {link && <InviteBox url={link.url} expires={link.expires} who={link.who} message="Your Diamond Attendance administrator account is ready. Open this link to set your password (it works once, for 7 days):" />}
+      {link && <InviteBox url={link.url} expires={link.expires} who={link.who} mailed={link.mailed} message="Your Diamond Attendance administrator account is ready. Open this link to set your password (it works once, for 7 days):" />}
       {admins?.length === 0 && <p className="rounded-xl bg-subtle/60 px-3 py-4 text-center text-sm text-muted">No admins yet.</p>}
       {admins?.map((a) => (
         <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-card-muted p-3">
@@ -339,8 +341,11 @@ function AdminsTab({ inst }: { inst: ApiInstitution }) {
           disabled={name.trim().length < 2 || !/\S+@\S+\.\S+/.test(email)}
           onClick={() =>
             run(async () => {
-              const r = await api<{ invite_url: string; expires_at: string }>(`/platform/institutions/${inst.id}/admins`, { method: "POST", body: { name: name.trim(), email: email.trim() } });
-              setLink({ url: r.invite_url, expires: r.expires_at, who: name.trim() });
+              const r = await api<{ invite_url: string; expires_at: string; emailed?: boolean; email_error?: string }>(`/platform/institutions/${inst.id}/admins`, {
+                method: "POST",
+                body: { name: name.trim(), email: email.trim(), send_email: sendEmail },
+              });
+              setLink({ url: r.invite_url, expires: r.expires_at, who: name.trim(), mailed: sendEmail ? { ok: !!r.emailed, to: email.trim(), error: r.email_error } : null });
               setName("");
               setEmail("");
             })
@@ -348,6 +353,10 @@ function AdminsTab({ inst }: { inst: ApiInstitution }) {
         >
           Add admin
         </Button>
+        <label className="flex items-center gap-2 text-xs text-body sm:col-span-3">
+          <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-fg)]" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+          Email the invite link to them (it shows here too)
+        </label>
       </div>
       {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err === "admin_exists" ? "That email is already an admin here." : err}</p>}
 
@@ -364,8 +373,11 @@ function AdminsTab({ inst }: { inst: ApiInstitution }) {
             <Button
               onClick={() =>
                 run(async () => {
-                  const r = await api<{ invite_url: string; expires_at: string }>(`/platform/admins/${resend!.id}/invite`, { method: "POST", body: {} });
-                  setLink({ url: r.invite_url, expires: r.expires_at, who: resend!.name ?? resend!.email });
+                  const r = await api<{ invite_url: string; expires_at: string; emailed?: boolean; email_error?: string }>(`/platform/admins/${resend!.id}/invite`, {
+                    method: "POST",
+                    body: { send_email: sendEmail },
+                  });
+                  setLink({ url: r.invite_url, expires: r.expires_at, who: resend!.name ?? resend!.email, mailed: sendEmail ? { ok: !!r.emailed, to: resend!.email, error: r.email_error } : null });
                   setResend(null);
                 })
               }
@@ -378,6 +390,10 @@ function AdminsTab({ inst }: { inst: ApiInstitution }) {
         <p className="text-sm text-body">
           For an admin who forgot their password or lost their phone. Their current password and authenticator stop working straight away and they&apos;re signed out; the new link lets them set both again.
         </p>
+        <label className="mt-3 flex items-center gap-2 text-xs text-body">
+          <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-fg)]" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+          Email the new link to {resend?.email}
+        </label>
       </Modal>
     </div>
   );
