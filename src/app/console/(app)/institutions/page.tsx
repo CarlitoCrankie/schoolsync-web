@@ -609,15 +609,15 @@ function MessagesTab({ inst, reload }: { inst: ApiInstitution; reload: () => Pro
   useEffect(() => {
     api<Usage>(`/platform/institutions/${inst.id}/usage?month=${month}`).then(setUsage).catch(() => setUsage(null));
   }, [inst.id, month]);
-  const senderOk = /^[A-Za-z0-9]{1,11}$/.test(sender);
+  const senderOk = /^[A-Za-z0-9]([A-Za-z0-9 ]*[A-Za-z0-9])?$/.test(sender.trim()) && sender.trim().length <= 11;
   async function save() {
     setErr("");
-    if (sms && !senderOk) return setErr("SMS needs a sender ID: 1 to 11 letters or digits, no spaces, exactly as approved by Arkesel.");
+    if (sms && !senderOk) return setErr("SMS needs a sender ID: up to 11 letters, digits or spaces, exactly as approved by Arkesel.");
     setBusy(true);
     try {
       await api(`/platform/institutions/${inst.id}/features`, {
         method: "PATCH",
-        body: { sms_enabled: sms, sms_sender_id: sender ? sender : null, sms_monthly_cap: cap.trim() ? Number(cap) : null, email_enabled: email },
+        body: { sms_enabled: sms, sms_sender_id: sender.trim() ? sender.trim() : null, sms_monthly_cap: cap.trim() ? Number(cap) : null, email_enabled: email },
       });
       await reload();
       toast("Message settings saved");
@@ -637,8 +637,8 @@ function MessagesTab({ inst, reload }: { inst: ApiInstitution; reload: () => Pro
             <span className="block text-xs text-muted">Costs you per message. The school still chooses which events to send in its own Settings.</span>
           </span>
         </label>
-        <Field label="SMS sender ID" hint="What parents see as the sender. Up to 11 letters or digits, and it must be approved on your Arkesel account first.">
-          <input className={fieldClass + " font-mono"} maxLength={11} value={sender} onChange={(e) => setSender(e.target.value.replace(/[^A-Za-z0-9]/g, ""))} placeholder="e.g. KenteAcad" />
+        <Field label="SMS sender ID" hint="What parents see as the sender. Up to 11 characters, typed exactly as approved on your Arkesel account (spaces included).">
+          <input className={fieldClass + " font-mono"} maxLength={11} value={sender} onChange={(e) => setSender(e.target.value.replace(/[^A-Za-z0-9 ]/g, "").replace(/ {2,}/g, " ").replace(/^ /, ""))} placeholder="e.g. DiamondAtt" />
         </Field>
         <Field label="Monthly SMS limit (optional)" hint="Stops sending SMS for the rest of the month after this many. Leave empty for no limit.">
           <input className={fieldClass} inputMode="numeric" value={cap} onChange={(e) => setCap(e.target.value.replace(/\D/g, ""))} placeholder="No limit" />
