@@ -113,7 +113,10 @@ export default function InstitutionsPage() {
                           {i.city ? ` · ${i.city}` : ""} · <span className="font-mono">{i.code}</span>
                         </p>
                       </div>
-                      {i.status === "active" ? <Pill tone="emerald">Active</Pill> : <Pill tone="slate">Disabled</Pill>}
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        {i.status === "active" ? <Pill tone="emerald">Active</Pill> : <Pill tone="slate">Disabled</Pill>}
+                        {i.is_test && <Pill tone="amber">Test</Pill>}
+                      </div>
                     </div>
                     <div className="mt-4 grid grid-cols-3 gap-2 text-center">
                       {[
@@ -178,6 +181,7 @@ function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; s
               {inst.city ? ` · ${inst.city}` : ""} · school code <span className="font-mono font-semibold text-heading">{inst.code}</span>
             </p>
             {inst.status === "active" ? <Pill tone="emerald">Active</Pill> : <Pill tone="slate">Disabled</Pill>}
+            {inst.is_test && <Pill tone="amber">Test</Pill>}
           </div>
         </div>
         <Segmented
@@ -214,6 +218,7 @@ function DetailsTab({ inst, reload }: { inst: ApiInstitution; reload: () => Prom
     contact_person: inst.contact_person ?? "",
     phone: inst.phone ?? "",
     email: inst.email ?? "",
+    is_test: !!inst.is_test,
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -227,6 +232,7 @@ function DetailsTab({ inst, reload }: { inst: ApiInstitution; reload: () => Prom
         body: {
           name: f.name.trim(), type: apiType(f.type), city: f.city.trim() || null, address: f.address.trim() || null,
           contact_person: f.contact_person.trim() || null, phone: f.phone.trim() || null, email: f.email.trim() || null,
+          is_test: f.is_test,
         },
       });
       await reload();
@@ -258,6 +264,28 @@ function DetailsTab({ inst, reload }: { inst: ApiInstitution; reload: () => Prom
       </div>
       <Field label="Contact email">
         <input className={fieldClass} type="email" value={f.email} onChange={set("email")} />
+      </Field>
+      <Field label="Kind of account">
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([
+            [false, "Client", "A paying customer. We get an email if its PC is offline for more than a day."],
+            [true, "Test", "A demo or trial. No offline emails."],
+          ] as const).map(([value, label, hint]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => setF((s) => ({ ...s, is_test: value }))}
+              className={`rounded-xl border p-3 text-left transition ${
+                f.is_test === value
+                  ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600 dark:border-blue-400 dark:bg-blue-950/40 dark:ring-blue-400"
+                  : "border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600"
+              }`}
+            >
+              <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">{label}</span>
+              <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">{hint}</span>
+            </button>
+          ))}
+        </div>
       </Field>
       {err && <p className="text-xs text-rose-600 dark:text-rose-400">{err}</p>}
       <div className="flex justify-end">

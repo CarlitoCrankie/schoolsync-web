@@ -64,7 +64,7 @@ export type Owner = { id: string; email: string; name: string | null; role: "sup
 export type ApiInstitution = {
   id: string; slug: string; code: string; name: string; type: string; city: string | null; address: string | null; timezone: string;
   status: "active" | "disabled"; disabled_at: string | null; disabled_reason: string | null; created_at: string;
-  contact_person: string | null; email: string | null; phone: string | null;
+  contact_person: string | null; email: string | null; phone: string | null; is_test: boolean;
   sms_enabled: boolean; sms_sender_id: string | null; sms_monthly_cap: number | null; email_enabled: boolean;
   logo_url: string | null; primary_color: string | null; secondary_color: string | null;
   students: number; staff: number; present_today: number; sites: number; sites_online: number; last_agent_seen: string | null;
