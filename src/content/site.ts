@@ -7,13 +7,27 @@
  * mock-up. Replace them with real, verifiable ones or remove them.
  */
 
+/** The message a visitor's WhatsApp opens with, so the first message already says who they are and what they need. */
+export const whatsappGreeting = [
+  "Hello DiamondAttendance, I'd like to know more about your attendance system.",
+  "",
+  "My name: ",
+  "School / organisation: ",
+  "Town: ",
+  "Number of students / staff: ",
+  "My question: ",
+].join("\n");
+
+/** A wa.me link that opens a chat with this number and the greeting already typed. */
+export const whatsappLink = (digitsOnly: string) => `https://wa.me/${digitsOnly}?text=${encodeURIComponent(whatsappGreeting)}`;
+
 export const contact = {
   phoneMain: "+233 30 200 4820",
   phoneMainHref: "tel:+233302004820",
   phoneMobile: "024 195 2695",
   phoneMobileHref: "tel:+233241952695",
   whatsapp: "+233 (0) 55 918 2000",
-  whatsappHref: "https://wa.me/233559182000",
+  whatsappHref: whatsappLink("233559182000"),
   emails: ["ops@diamondattendance.com", "nabilaraw90@gmail.com"],
   hours: "Mon – Fri, 08:00 – 18:00 GMT",
   city: "Accra, Ghana",

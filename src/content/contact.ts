@@ -1,4 +1,4 @@
-import { contact as builtIn } from "./site";
+import { contact as builtIn, whatsappLink } from "./site";
 
 /**
  * The contact details the public website shows. The owner edits them in the console (Website contacts);
@@ -27,7 +27,7 @@ export function contactFrom(s: Settings): SiteContact {
     phoneMobile: s.contact_phone_2 ?? builtIn.phoneMobile,
     phoneMobileHref: s.contact_phone_2 ? `tel:${international(s.contact_phone_2)}` : builtIn.phoneMobileHref,
     whatsapp: s.whatsapp ?? builtIn.whatsapp,
-    whatsappHref: s.whatsapp ? `https://wa.me/${international(s.whatsapp).replace("+", "")}` : builtIn.whatsappHref,
+    whatsappHref: s.whatsapp ? whatsappLink(international(s.whatsapp).replace("+", "")) : builtIn.whatsappHref,
     emails: emails.length ? emails : builtIn.emails,
     hours: s.support_hours ?? builtIn.hours,
     city: s.address ?? builtIn.city,
