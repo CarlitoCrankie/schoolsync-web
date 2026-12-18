@@ -5,6 +5,7 @@ import { Cpu, LifeBuoy, MapPin, ScanLine, Users, Wifi, WifiOff } from "lucide-re
 import { EmptyState, PageHeader, Panel, PanelHeader, Pill, StatCard } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
 import { ago, api, type Site } from "@/features/school/api";
+import { ScannerList } from "@/features/attendance/ScannerList";
 
 const HEALTH: Record<Site["health"], { label: string; tone: "emerald" | "rose" | "amber" | "slate" | "sky" }> = {
   online: { label: "Sending scans", tone: "emerald" },
@@ -60,6 +61,19 @@ export default function DevicesPage() {
                   {s.last_error && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{s.last_error}</p>}
                 </div>
                 <Pill tone={HEALTH[s.health].tone}>{HEALTH[s.health].label}</Pill>
+                {s.enrolled_at && (
+                  <div className="w-full">
+                    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">Fingerprint scanners</p>
+                    <ScannerList
+                      scanners={s.scanners}
+                      now={now.getTime()}
+                      rename={async (id, name) => {
+                        await api(`/school/scanners/${id}`, { method: "PATCH", body: { name } });
+                        setSites(await api<Site[]>("/school/sites"));
+                      }}
+                    />
+                  </div>
+                )}
               </li>
             ))}
           </ul>

@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CalendarOff, ChevronLeft, ChevronRight, ClipboardList, Phone, Search } from "lucide-react";
+import { CalendarOff, ChevronLeft, ChevronRight, ClipboardList, Fingerprint, Phone, Search } from "lucide-react";
 import { DayPills, EmptyState, PageHeader, Panel, Segmented, fieldClass } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
 import { api, clock, fullName, type Day } from "@/features/school/api";
 import { FILTERS, matches, type PillStatus } from "@/features/attendance/status";
+import { PersonScans } from "@/features/attendance/PersonScans";
 import { fmtDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +25,7 @@ export default function AttendancePage() {
   const [status, setStatus] = useState<"all" | PillStatus>("all");
   const [group, setGroup] = useState("all");
   const [q, setQ] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
 
   useEffect(() => {
     let stop = false;
@@ -126,26 +128,41 @@ export default function AttendancePage() {
                   <th className="px-3 py-2.5 font-semibold">{type === "student" ? nouns.group : "Role"}</th>
                   <th className="px-3 py-2.5 font-semibold">In</th>
                   <th className="px-3 py-2.5 font-semibold">Out</th>
+                  <th className="px-3 py-2.5 font-semibold" title="How many times they scanned. Click a name for every scan.">Scans</th>
                   <th className="px-3 py-2.5 font-semibold">Status</th>
                   <th className="px-5 py-2.5 text-right font-semibold"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {shown.map((r) => (
-                  <tr key={r.id} className={cn("hover:bg-subtle/60", r.status === "absent" && "bg-rose-50/40 dark:bg-rose-500/5")}>
+                  <tr
+                    key={r.id}
+                    onClick={() => setOpen(r.id)}
+                    title="Click to see every scan"
+                    className={cn("cursor-pointer hover:bg-subtle/60", r.status === "absent" && "bg-rose-50/40 dark:bg-rose-500/5")}
+                  >
                     <td className="px-5 py-2.5">
-                      <p className="font-medium text-heading">{fullName(r)}</p>
+                      <p className="font-medium text-heading underline-offset-2 hover:underline">{fullName(r)}</p>
                       <p className="font-mono text-[11px] text-muted">{r.unique_code}</p>
                     </td>
                     <td className="px-3 py-2.5 text-xs text-body">{(type === "student" ? r.grade_class : r.title) ?? "—"}</td>
                     <td className="px-3 py-2.5 font-mono text-xs text-heading">{clock(r.first_in)}</td>
                     <td className="px-3 py-2.5 font-mono text-xs text-body">{clock(r.last_out)}</td>
                     <td className="px-3 py-2.5">
+                      {r.scans > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 font-mono text-[11px] font-semibold text-body">
+                          <Fingerprint className="h-3 w-3 text-faint" /> {r.scans}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-faint">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5">
                       <DayPills r={r} />
                     </td>
                     <td className="px-5 py-2.5 text-right">
                       {r.status === "absent" && r.parent_phone && (
-                        <a href={`tel:${r.parent_phone.replace(/\s/g, "")}`} title={`Call ${r.parent_phone}`} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-rose-600 transition-colors hover:bg-rose-600 hover:text-white">
+                        <a onClick={(e) => e.stopPropagation()} href={`tel:${r.parent_phone.replace(/\s/g, "")}`} title={`Call ${r.parent_phone}`} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-card text-rose-600 transition-colors hover:bg-rose-600 hover:text-white">
                           <Phone className="h-3.5 w-3.5" />
                         </a>
                       )}
@@ -157,6 +174,7 @@ export default function AttendancePage() {
           </div>
         )}
       </Panel>
+      <PersonScans personId={open} date={date} onClose={() => setOpen(null)} />
     </div>
   );
 }

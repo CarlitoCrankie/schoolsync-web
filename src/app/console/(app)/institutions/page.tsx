@@ -28,6 +28,7 @@ import { Button, EmptyState, Field, Modal, PageHeader, Panel, Pill, Segmented, f
 import { InstitutionMark } from "@/features/auth/ui";
 import type { Institution, InstitutionType } from "@/features/auth/data";
 import { useConsole } from "@/features/console/ConsoleContext";
+import { ScannerList } from "@/features/attendance/ScannerList";
 import { HEALTH, ago, api, markOf, typeLabel, type ApiInstitution, type ApiSite } from "@/features/console/api";
 import { useQueryParam } from "@/lib/useQuery";
 import { cn } from "@/lib/utils";
@@ -551,6 +552,19 @@ function PcsTab({ inst, sites, reload }: { inst: ApiInstitution; sites: ApiSite[
                     Remove
                   </Button>
                 </div>
+              </div>
+            )}
+            {s.enrolled_at && editing !== s.id && (
+              <div className="mt-3">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">Fingerprint scanners</p>
+                <ScannerList
+                  scanners={s.scanners}
+                  now={now.getTime()}
+                  rename={async (id, name) => {
+                    await api(`/platform/scanners/${id}`, { method: "PATCH", body: { name } });
+                    await reload();
+                  }}
+                />
               </div>
             )}
             {codes[s.id] && (

@@ -99,6 +99,8 @@ export type Rule = { start_time: string; late_after: string; end_time: string; e
 export type DayRow = {
   id: string; person_type: "student" | "staff"; first_name: string; last_name: string; unique_code: string; grade_class: string | null; title: string | null;
   badge: string | null; parent_phone: string | null; status: DayStatus; arrival: Arrival | null; departure: Departure | null; first_in: string | null; last_out: string | null; minutes_late: number;
+  /** how many times they scanned that day (every scan, from every scanner) */
+  scans: number;
 };
 export type Day = {
   date: string; today: string; timezone: string; closure: { kind: string; note: string | null } | null;
@@ -107,6 +109,19 @@ export type Day = {
 export type Site = {
   id: string; label: string; location: string | null; health: "online" | "offline" | "error" | "waiting_setup" | "code_expired"; last_seen_at: string | null;
   agent_version: string | null; host: string | null; people_count: number | null; people_list_at: string | null; scans_today: number; last_error: string | null; enrolled_at: string | null;
+  scanners?: Scanner[];
+};
+/** A fingerprint scanner read through ZKTime; `key` is ZKTime's machine number. */
+export type Scanner = { id: string; key: string; name: string | null; last_scan_at: string | null; scans_today: number };
+export const scannerName = (s: Pick<Scanner, "key" | "name">) => s.name || `Scanner ${s.key}`;
+export type ScanDirection = "check_in" | "check_out" | "duplicate" | "pending";
+export type PersonScans = {
+  person: { id: string; person_type: "student" | "staff"; first_name: string; last_name: string; unique_code: string; grade_class: string | null; title: string | null };
+  timezone: string; from: string; to: string;
+  days: {
+    day: string; status: DayStatus | null; first_in: string | null; last_out: string | null; minutes_late: number;
+    scans: { at: string; direction: ScanDirection; scanner: string; scanner_key: string | null; pc: string | null }[];
+  }[];
 };
 export type Overview = {
   date: string; school_day: { student: boolean; staff: boolean }; closure: Day["closure"]; rules: Day["rules"]; counts: Day["counts"];

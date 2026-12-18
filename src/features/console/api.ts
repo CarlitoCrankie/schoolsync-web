@@ -1,5 +1,6 @@
 "use client";
 
+import type { Scanner } from "@/features/school/api";
 import type { Institution } from "@/features/auth/data";
 
 /**
@@ -77,6 +78,7 @@ export type ApiSite = {
   source_ok: boolean | null; last_error: string | null; pending_scans: number | null; clock_skew_seconds: number | null;
   devices: Record<string, unknown> | unknown[] | null; people_list_at: string | null; people_count: number | null;
   code_expires_at: string | null; scans_today: number; health: SiteHealth;
+  scanners?: Scanner[];
 };
 
 export type Overview = {
