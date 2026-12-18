@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BarChart3, ClipboardList, Fingerprint, LayoutGrid, Settings as SettingsIcon, Upload, Users } from "lucide-react";
+import { BarChart3, ClipboardList, Eye, Fingerprint, LayoutGrid, Pencil, Settings as SettingsIcon, Upload, Users } from "lucide-react";
 import { BiometricLoader } from "@/components/brand/Biometric";
 import { AppShell, type NavItem } from "@/components/app/AppShell";
 import { ToastProvider } from "@/components/app/ui";
@@ -73,9 +73,15 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const name = me.user.name || me.user.email.split("@")[0];
   const todayKey = dateKey(now);
 
+  const support = me.user.support ?? null;
   async function signOut() {
     await api("/auth/school/logout", { method: "POST", body: {} }).catch(() => undefined);
-    router.replace("/login");
+    if (support) {
+      // back to the console this visit was opened from
+      const u = new URL(window.location.href);
+      u.hostname = `console.${u.hostname.replace(/^www\./, "")}`;
+      window.location.href = `${u.origin}/institutions`;
+    } else router.replace("/login");
   }
 
   return (
@@ -85,7 +91,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
           brand={{ mark: <InstitutionMark inst={inst} size={36} />, name: inst.name, sub: "Admin portal" }}
           brandColor={inst.brand.primary}
           nav={nav}
-          user={{ name, role: "Administrator", initials: name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase() }}
+          user={{ name, role: support ? "DiamondAttendance support" : "Administrator", initials: name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase() }}
           notifications={absent + pcProblems}
           onSignOut={() => void signOut()}
           topLeft={
@@ -105,6 +111,29 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
             </div>
           }
         >
+          {support && (
+            <div
+              className={`mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-2.5 text-sm ${
+                support.can_edit
+                  ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200"
+                  : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+              }`}
+            >
+              {support.can_edit ? <Pencil className="h-4 w-4 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+              <span>
+                <b>Support visit</b> as {me.user.email} ·{" "}
+                {support.can_edit ? "changes are allowed and recorded under your name" : "view only, changes are switched off"} · ends{" "}
+                {new Date(support.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+              </span>
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="ml-auto rounded-lg border border-current/30 px-3 py-1 text-xs font-semibold hover:bg-white/50 dark:hover:bg-white/10"
+              >
+                Exit
+              </button>
+            </div>
+          )}
           {children}
         </AppShell>
       </AdminCtx.Provider>

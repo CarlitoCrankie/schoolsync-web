@@ -29,6 +29,7 @@ import { InstitutionMark } from "@/features/auth/ui";
 import type { Institution, InstitutionType } from "@/features/auth/data";
 import { useConsole } from "@/features/console/ConsoleContext";
 import { ScannerList } from "@/features/attendance/ScannerList";
+import { OpenDashboard } from "@/features/console/OpenDashboard";
 import { HEALTH, ago, api, markOf, typeLabel, type ApiInstitution, type ApiSite } from "@/features/console/api";
 import { useQueryParam } from "@/lib/useQuery";
 import { cn } from "@/lib/utils";
@@ -198,6 +199,9 @@ function ManageModal({ inst, sites, onClose, reload }: { inst: ApiInstitution; s
             { value: "status", label: inst.status === "active" ? "Disable / delete" : "Enable / delete" },
           ]}
         />
+      </div>
+      <div className="-mt-2 mb-5 flex justify-end">
+        <OpenDashboard institutionId={inst.id} disabled={inst.status !== "active"} />
       </div>
       {tab === "details" && <DetailsTab inst={inst} reload={reload} />}
       {tab === "admins" && <AdminsTab inst={inst} />}

@@ -30,6 +30,8 @@ const MESSAGES: Record<string, string> = {
   invalid_email: "That email address doesn't look right.",
   contact_required: "Each parent needs a phone number or an email.",
   wrong_password: "Your current password is not right.",
+  read_only_support: "View-only support visit: changes are switched off. Reopen from the console with \"Allow changes\" to edit.",
+  not_for_support: "Support visits can't change passwords.",
 };
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
@@ -82,7 +84,11 @@ export function toInstitution(i: PublicInstitution): Institution {
   };
 }
 
-export type SchoolUser = { id: string; email: string; name: string | null; role: "institution_admin" };
+export type SchoolUser = {
+  id: string; email: string; name: string | null; role: "institution_admin";
+  /** set when DiamondAttendance support opened this dashboard from the console */
+  support?: { can_edit: boolean; expires_at: string } | null;
+};
 export type Me = { user: SchoolUser; institution: PublicInstitution & { id: string; timezone: string } };
 
 export type Guardian = { id: string; name: string; phone: string | null; email: string | null; relationship: string; is_primary: boolean };

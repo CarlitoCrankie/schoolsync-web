@@ -41,7 +41,11 @@ export default function AdminOverview() {
       )}
       {pcProblem && (
         <Link href="/admin/devices" className="mb-5 flex items-center gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-          <WifiOff className="h-4 w-4" /> {pcProblem.label} {pcProblem.health === "offline" ? `hasn&apos;t been heard from since ${ago(pcProblem.last_seen_at, now.getTime())}` : "needs attention"}. Scans wait on the PC until it&apos;s back.
+          <WifiOff className="h-4 w-4" /> {pcProblem.label} {pcProblem.health === "offline"
+            ? pcProblem.last_seen_at
+              ? `was last heard from ${ago(pcProblem.last_seen_at, now.getTime())}`
+              : "hasn't been heard from yet"
+            : "needs attention"}. Scans wait on the PC until it&apos;s back.
         </Link>
       )}
 
