@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CalendarOff, ChevronLeft, ChevronRight, ClipboardList, Fingerprint, Phone, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarOff, ChevronLeft, ChevronRight, ChevronsUpDown, ClipboardList, Fingerprint, Phone, Search } from "lucide-react";
 import { DayPills, EmptyState, PageHeader, Panel, Segmented, fieldClass } from "@/components/app/ui";
 import { useAdmin } from "@/features/admin/AdminContext";
-import { api, clock, fullName, type Day } from "@/features/school/api";
+import { api, clock, fullName, type Day, type DayRow } from "@/features/school/api";
 import { FILTERS, matches, type PillStatus } from "@/features/attendance/status";
 import { PersonScans } from "@/features/attendance/PersonScans";
 import { fmtDate } from "@/lib/format";
@@ -16,6 +16,63 @@ const shift = (key: string, days: number) => {
   return d.toISOString().slice(0, 10);
 };
 
+type SortKey = "name" | "group" | "in" | "out" | "scans" | "status";
+type Sort = { key: SortKey; dir: "asc" | "desc" };
+/** Status order when sorting by it: the ones that need attention first. */
+const STATUS_RANK: Record<string, number> = { absent: 0, late: 1, left_early: 2, present: 3, no_school: 4 };
+const SCAN_FILTERS = [
+  { value: "any", label: "Any number of scans" },
+  { value: "0", label: "No scans" },
+  { value: "1", label: "1 scan" },
+  { value: "2+", label: "2 or more scans" },
+  { value: "3+", label: "3 or more scans" },
+  { value: "5+", label: "5 or more scans" },
+] as const;
+type ScanFilter = (typeof SCAN_FILTERS)[number]["value"];
+const scansMatch = (n: number, f: ScanFilter) => (f === "any" ? true : f.endsWith("+") ? n >= Number(f.slice(0, -1)) : n === Number(f));
+
+/** Sort value for a column; null (no time yet, no class) always goes last, whichever way the column is sorted. */
+function sortValue(r: DayRow, key: SortKey): string | number | null {
+  switch (key) {
+    case "name": return `${r.last_name} ${r.first_name}`.toLowerCase();
+    case "group": return (r.person_type === "student" ? r.grade_class : r.title)?.toLowerCase() || null;
+    case "in": return r.first_in ? Date.parse(r.first_in) : null;
+    case "out": return r.last_out ? Date.parse(r.last_out) : null;
+    case "scans": return r.scans;
+    case "status": return (STATUS_RANK[r.status] ?? 9) * 1000 + (r.minutes_late ?? 0) * -1;
+  }
+}
+function sortRows(rows: DayRow[], { key, dir }: Sort) {
+  const m = dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const x = sortValue(a, key), y = sortValue(b, key);
+    if (x === null && y === null) return 0;
+    if (x === null) return 1;
+    if (y === null) return -1;
+    const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "en", { numeric: true });
+    return c * m || sortValue(a, "name")!.toString().localeCompare(sortValue(b, "name")!.toString());
+  });
+}
+
+/** A column header that sorts the table: first click A→Z / earliest / fewest, second click the other way. */
+function SortHeader({ label, k, sort, setSort, className, title }: { label: string; k: SortKey; sort: Sort; setSort: (s: Sort) => void; className?: string; title?: string }) {
+  const active = sort.key === k;
+  const Icon = !active ? ChevronsUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <th className={cn("py-2.5 font-semibold", className)} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        type="button"
+        title={title ?? `Sort by ${label.toLowerCase()}`}
+        onClick={() => setSort({ key: k, dir: active && sort.dir === "asc" ? "desc" : "asc" })}
+        className={cn("inline-flex items-center gap-1 uppercase tracking-wide hover:text-heading", active && "text-heading")}
+      >
+        {label}
+        <Icon className={cn("h-3 w-3", !active && "opacity-40")} />
+      </button>
+    </th>
+  );
+}
+
 export default function AttendancePage() {
   const { nouns, todayKey } = useAdmin();
   const [date, setDate] = useState(todayKey);
@@ -26,6 +83,8 @@ export default function AttendancePage() {
   const [group, setGroup] = useState("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [sort, setSort] = useState<Sort>({ key: "name", dir: "asc" });
+  const [scanF, setScanF] = useState<ScanFilter>("any");
 
   useEffect(() => {
     let stop = false;
@@ -48,8 +107,15 @@ export default function AttendancePage() {
 
   const rows = useMemo(() => (day?.rows ?? []).filter((r) => r.person_type === type), [day, type]);
   const groups = useMemo(() => [...new Set(rows.map((r) => r.grade_class).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, "en", { numeric: true })), [rows]);
-  const shown = rows.filter(
-    (r) => matches(r, status) && (group === "all" || r.grade_class === group) && `${fullName(r)} ${r.unique_code} ${r.badge ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()),
+  const shown = sortRows(
+    rows.filter(
+      (r) =>
+        matches(r, status) &&
+        (group === "all" || r.grade_class === group) &&
+        scansMatch(r.scans, scanF) &&
+        `${fullName(r)} ${r.unique_code} ${r.badge ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()),
+    ),
+    sort,
   );
   const c = day?.counts[type];
   const inGroup = rows.filter((r) => group === "all" || r.grade_class === group);
@@ -100,6 +166,13 @@ export default function AttendancePage() {
               ))}
             </select>
           )}
+          <select value={scanF} onChange={(e) => setScanF(e.target.value as ScanFilter)} className={cn(fieldClass, "w-auto py-2")} aria-label="Number of scans">
+            {SCAN_FILTERS.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+          </select>
           <Segmented
             layoutId="att-type"
             value={type}
@@ -124,12 +197,12 @@ export default function AttendancePage() {
             <table className="w-full min-w-[680px] text-sm">
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
-                  <th className="px-5 py-2.5 font-semibold">Name</th>
-                  <th className="px-3 py-2.5 font-semibold">{type === "student" ? nouns.group : "Role"}</th>
-                  <th className="px-3 py-2.5 font-semibold">In</th>
-                  <th className="px-3 py-2.5 font-semibold">Out</th>
-                  <th className="px-3 py-2.5 font-semibold" title="How many times they scanned. Click a name for every scan.">Scans</th>
-                  <th className="px-3 py-2.5 font-semibold">Status</th>
+                  <SortHeader label="Name" k="name" sort={sort} setSort={setSort} className="px-5" />
+                  <SortHeader label={type === "student" ? nouns.group : "Role"} k="group" sort={sort} setSort={setSort} className="px-3" />
+                  <SortHeader label="In" k="in" sort={sort} setSort={setSort} className="px-3" title="Sort by arrival time" />
+                  <SortHeader label="Out" k="out" sort={sort} setSort={setSort} className="px-3" title="Sort by departure time" />
+                  <SortHeader label="Scans" k="scans" sort={sort} setSort={setSort} className="px-3" title="Sort by number of scans. Click a name for every scan." />
+                  <SortHeader label="Status" k="status" sort={sort} setSort={setSort} className="px-3" title="Sort by status: absent, late, left early, then present" />
                   <th className="px-5 py-2.5 text-right font-semibold"></th>
                 </tr>
               </thead>
